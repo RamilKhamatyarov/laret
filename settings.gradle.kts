@@ -1,8 +1,5 @@
 pluginManagement {
     repositories {
-        // The GraalVM native plugin is published to Maven Central and is only
-        // proxied by the Gradle Plugin Portal. Resolving from Maven Central
-        // first keeps plugin resolution independent of that proxy.
         mavenCentral()
         gradlePluginPortal()
     }
