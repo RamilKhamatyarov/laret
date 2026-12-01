@@ -1,0 +1,15 @@
+[data-md-color-primary="custom"] {
+  --md-primary-fg-color: #075a45;
+  --md-primary-bg-color: #fff;
+  --md-primary-bg-color--light: #fff;
+}
+
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #075a45;
+  --md-accent-fg-color: #075a45;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #81dfb8;
+  --md-accent-fg-color: #81dfb8;
+}

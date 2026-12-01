@@ -998,6 +998,9 @@ Each installed plugin has a `<name>.toml` metadata file containing its name, sou
 
 Sidecars inherit the parent environment. Laret overrides `LARET_PLUGIN_NAME`, `LARET_DRY_RUN`, and `LARET_PROFILE`. The sidecar receives standard input, output, and error streams directly and its exit code is returned by Laret.
 
+The [managed sidecar manifest](docs/managed-sidecar-manifest.md) documents a
+format under development. It is not an alternative CLI installation method yet.
+
 ## Benchmarks
 
 Laret is measured against Cobra (Go), clap (Rust) and picocli (Java) on the work
@@ -1008,11 +1011,9 @@ Every target implements the same four commands with the same flags, and the
 harness pins each process to the same cores and reads exact wall clock and peak
 memory from the kernel.
 
-- **Laret native is ahead of picocli on every scenario.**
-- **Against Cobra and clap**, Laret native coalesces the event storm as fast as
-  either, and stays within 5x of Cobra's peak memory on all four scenarios. It
-  is slower on start-up-bound runs and uses more memory than clap, because a
-  GraalVM native image carries a runtime that a Go or Rust binary does not.
+In the November 22 run, Laret native was ahead of picocli on nine of ten
+reported metrics and level on one. Its peak memory usage was 5.2 to 7.5 times
+Cobra's across the four scenarios. These measurements do not isolate cold startup.
 
 The full tables, the targets Laret native is held to, and how to reproduce every
 number are in [docs/benchmarks.md](docs/benchmarks.md).

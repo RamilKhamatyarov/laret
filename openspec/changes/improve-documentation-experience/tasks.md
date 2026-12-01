@@ -4,17 +4,17 @@ Eight sequential logical change sets. Do not start phase N+1 until phase N passe
 
 ## 1. Site configuration and navigation
 
-- [ ] 1.1 Reverify source and live URL findings, enumerate visible commands/groups and inspect generated output; document actual counts, HTTP/access results and already-fixed native-access handling without changing it.
-- [ ] 1.2 Introduce the single committed configuration template and consume its fully generated configuration, removing independent authority and ignored competing output. Preserve generic generator defaults; test YAML escaping, template/path resolution and existing library layout behavior.
-- [ ] 1.3 Add canonical URL, repository and source-correct edit links, logo/favicon, accessible brand palettes and required Markdown extensions. Add categorized Guide/Reference/Benchmarks/Changelog navigation and localized search/home 404 recovery; verify metadata, diagrams, code-tab anchors, assets and locale base paths with fixtures.
-- [ ] 1.4 PHASE CHECK: build a local site, parse every sitemap/alternate URL for the real absolute base, verify header/edit targets, collapsed navigation, keyboard/theme persistence and wrong-URL recovery in desktop/mobile browser checks. Record screenshots/test names and live checks when accessible; do not claim deployed fixes without deployed evidence.
+- [x] 1.1 Reverify source and live URL findings, enumerate visible commands/groups and inspect generated output; document actual counts, HTTP/access results and already-fixed native-access handling without changing it.
+- [x] 1.2 Introduce the single committed configuration template and consume its fully generated configuration, removing independent authority and ignored competing output. Preserve generic generator defaults; test YAML escaping, template/path resolution and existing library layout behavior.
+- [x] 1.3 Add canonical URL, repository and source-correct edit links, logo/favicon, accessible brand palettes and required Markdown extensions. Add categorized Guide/Reference/Benchmarks/Changelog navigation and localized search/home 404 recovery; verify metadata, diagrams, code-tab anchors, assets and locale base paths with fixtures.
+- [x] 1.4 PHASE CHECK: build a local site, parse every sitemap/alternate URL for the real absolute base, verify header/edit targets, collapsed navigation, keyboard/theme persistence and wrong-URL recovery in desktop/mobile browser checks. Record screenshots/test names and live checks when accessible; do not claim deployed fixes without deployed evidence.
 
 ## 2. Publish existing prose
 
-- [ ] 2.1 Assemble existing benchmark and managed-manifest prose as navigable pages; preserve qualifications about incomplete CLI wiring. Test table rendering and generated landing-page path mapping for README docs, repository-only destinations, assets and fragments in both GitHub/site contexts.
-- [ ] 2.2 Obtain approval for an exact committed raw-results artifact because none is currently tracked. Verify its identity/provenance; extend existing Python rendering tooling to generate a labeled accessible chart and table equivalent from those values. Add deterministic data-fidelity tests; do not change benchmark numbers or claims without explicit approval.
-- [ ] 2.3 Review existing startup/comparison claims against approved evidence; request approval before any correction or removal, and retain unsupported questions as blockers rather than assert causation from concurrency data.
-- [ ] 2.4 PHASE CHECK: verify no internal README/site link or asset is missing, both prose pages and chart are reachable, tables render and chart values/axes/provenance agree with committed evidence. Record local proof and independent live URL results when available. Do not advance with unapproved source/claim changes.
+- [x] 2.1 Assemble existing benchmark and managed-manifest prose as navigable pages; preserve qualifications about incomplete CLI wiring. Test table rendering and generated landing-page path mapping for README docs, repository-only destinations, assets and fragments in both GitHub/site contexts.
+- [x] 2.2 Obtain approval for an exact committed raw-results artifact because none is currently tracked. Verify its identity/provenance; extend existing Python rendering tooling to generate a labeled accessible chart and table equivalent from those values. Add deterministic data-fidelity tests; do not change benchmark numbers or claims without explicit approval.
+- [x] 2.3 Review existing startup/comparison claims against approved evidence; request approval before any correction or removal, and retain unsupported questions as blockers rather than assert causation from concurrency data.
+- [x] 2.4 PHASE CHECK: verify no internal README/site link or asset is missing, both prose pages and chart are reachable, tables render and chart values/axes/provenance agree with committed evidence. Record local proof and independent live URL results when available. Do not advance with unapproved source/claim changes.
 
 ## 3. Documentation generator
 

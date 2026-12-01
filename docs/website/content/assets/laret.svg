@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Laret">
+  <rect x="1" y="1" width="30" height="30" rx="4" fill="#075a45" stroke="#fff"/>
+  <path d="m7 9 7 7-7 7m10-1h8" fill="none" stroke="#fff" stroke-width="3"/>
+</svg>

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Callable, Optional
+from xml.etree import ElementTree as ET
 
 TARGET_ORDER = ["Cobra", "clap", "picocli", "Laret JVM", "Laret native"]
 # The Targets table labels a target by language; results.json names it by target.
@@ -145,6 +147,11 @@ def render_targets(document: dict) -> list[str]:
     if "Laret native" not in present:
         out += ["Laret native was not measured in this run.", ""]
         return out
+    if any(m.get("samples") and not m.get("passed", False) for m in measurements):
+        return out + ["Comparison incomplete: invalid samples were retained. No target verdicts are issued.", ""]
+    if any(m.get("parameters", {}).get("unresolved_variability") for m in measurements):
+        return out + ["Comparison inconclusive: variability remained above the declared limit at the sampling cap. "
+                      "Measurements are reported without target verdicts; correctness remains independent.", ""]
     rows = []
     met_rows = 0
     measured_rows = 0
@@ -237,11 +244,35 @@ def render(document: dict) -> str:
     add("## Provenance")
     add("")
     add("Numbers are only meaningful next to the machine that produced them.")
-    if document.get("repeats", 1) > 1:
+    retained = [m for m in measurements if m.get("samples")]
+    if len(retained) != len(measurements):
+        add("Historical/incomplete sample evidence: raw samples are unavailable for some rows; "
+            "declared repetition counts do not establish current measurement-policy compliance.")
+    if not retained and document.get("repeats", 1) > 1:
         add(f"Every figure is the median of {document['repeats']} runs.")
-    if document.get("repeats_cancel", 1) > 1:
+    if not retained and document.get("repeats_cancel", 1) > 1:
         add(f"Scenario D latencies are the median of {document['repeats_cancel']} runs, with the range.")
     add("")
+    if retained:
+        add("### Retained samples")
+        add("")
+        add("Ranges are observed minima/maxima, not confidence intervals. Invalid runs remain in JSON; "
+            "summaries below use valid samples only and cannot rescue a failed comparison.")
+        rows = []
+        for m in retained:
+            records = m["samples"]
+            valid_count = sum(bool(r["valid"]) for r in records)
+            label = f"{m['target']} / {m['scenario']} / {json.dumps(m['parameters'], sort_keys=True)}"
+            rows.append([label, str(len(records)), str(valid_count), str(len(records) - valid_count)])
+        add(table(["Case", "Attempted", "Valid", "Invalid"], rows))
+        add("")
+        for m in retained:
+            add(f"#### {m['target']} / {m['scenario']} / {json.dumps(m['parameters'], sort_keys=True)}")
+            add(table(["Metric (JSON units)", "Samples", "Median", "Minimum", "Maximum"], [
+                [name, str(r["count"]), str(m.get(name)), str(r["min"]), str(r["max"])]
+                for name, r in m.get("metric_ranges", {}).items()
+            ]))
+            add("")
     add(table(
         ["Field", "Value"],
         [
@@ -439,9 +470,67 @@ def render(document: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def render_fanout_chart(document: dict, svg_path: Path) -> str:
+    """Write a linear, zero-based chart; return its Markdown figure and data table."""
+    measurements = document["measurements"]
+    rows = []
+    for target in targets_present(measurements):
+        matches = [m for m in measurements if m["target"] == target and m["scenario"] == "A-fanout"
+                   and m["parameters"].get("tasks") == 10000 and m["parameters"].get("jobs") == 0]
+        if len(matches) != 1 or not matches[0]["passed"]:
+            raise ValueError(f"{target}: expected one passing default-jobs, 10,000-task fan-out measurement")
+        ms_value = matches[0]["wall_clock_ms"]
+        if not isinstance(ms_value, (int, float)) or not math.isfinite(ms_value) or ms_value <= 0:
+            raise ValueError(f"{target}: invalid wall_clock_ms: {ms_value}")
+        rows.append((target, ms_value, matches[0]["parameters"]["repeats"]))
+    if not rows:
+        raise ValueError("No targets were measured")
+
+    left, width, row_height = 110, 340, 32
+    axis_y = 32 + row_height * len(rows)
+    maximum = max(value for _, value, _ in rows)
+    step = 10 ** math.floor(math.log10(maximum))
+    limit = math.ceil(maximum / step) * step
+    label = "Scenario A: parallel fan-out, 10,000 tasks"
+    svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", viewBox=f"0 0 560 {axis_y + 54}",
+                     role="img", attrib={"aria-labelledby": "title desc", "font-family": "sans-serif"})
+    ET.SubElement(svg, "title", id="title").text = label
+    ET.SubElement(svg, "desc", id="desc").text = "Median whole-process wall time in milliseconds by target; see table."
+    ET.SubElement(svg, "rect", width="100%", height="100%", fill="white")
+
+    def text(x, y, value, **attributes):
+        ET.SubElement(svg, "text", x=str(x), y=str(y), fill="#16342c", **attributes).text = value
+
+    text(8, 17, "Target")
+    for tick in range(5):
+        x = left + width * tick / 4
+        ET.SubElement(svg, "line", x1=str(x), x2=str(x), y1="25", y2=str(axis_y), stroke="#d4dfdc")
+        text(x, axis_y + 18, f"{limit * tick / 4:g}", **{"text-anchor": "middle"})
+    for i, (target, value, _) in enumerate(rows):
+        y = 30 + row_height * i
+        length = width * value / limit
+        text(8, y + 15, target)
+        ET.SubElement(svg, "rect", x=str(left), y=str(y), width=str(length), height="18", fill="#075a45")
+        text(left + length + 5, y + 15, str(value))
+    text(left, axis_y + 43, "Median whole-process wall time (ms)")
+    svg_path.write_bytes(ET.tostring(svg, encoding="utf-8", xml_declaration=True))
+
+    p = document["provenance"]
+    return "\n".join([
+        f"## {label}", "", f"![{label}, by target]({svg_path.name})", "",
+        table(["Target", "Median whole-process wall time (ms)", "Timed runs"],
+              [[t, str(v), str(n)] for t, v, n in rows]), "",
+        f"{p['date']}; {p['cpu']}; pinned CPUs {p['pinned_cpus']}; commit `{p['laret_commit']}`.",
+        "Each run uses the target's default job count and includes process startup, the fan-out work and exit.",
+        "This measurement does not isolate cold startup.", "",
+    ])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("results", help="results.json produced by harness.py")
+    parser.add_argument("--fanout-chart", type=Path, metavar="SVG",
+                        help="write the 10,000-task chart and print its equivalent Markdown table")
     args = parser.parse_args()
 
     document = json.loads(Path(args.results).read_text())
@@ -455,7 +544,7 @@ def main() -> int:
     if version != 2:
         sys.exit(f"Unsupported schema_version: {version!r}")
     sys.stdout.reconfigure(encoding="utf-8")
-    sys.stdout.write(render(document))
+    sys.stdout.write(render_fanout_chart(document, args.fanout_chart) if args.fanout_chart else render(document))
     return 0
 
 
