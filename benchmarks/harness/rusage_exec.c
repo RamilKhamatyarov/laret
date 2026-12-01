@@ -16,8 +16,10 @@
  * would otherwise be inherited by the target.
  */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -29,6 +31,25 @@ static long long now_ns(void) {
     return (long long) ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+/* After the target exits its orphans become our children, even if they
+ * created new sessions. Kill and reap one generation at a time. */
+static int reap_descendants(void) {
+    for (;;) {
+        pid_t reaped = waitpid(-1, NULL, WNOHANG);
+        if (reaped > 0) continue;
+        if (reaped < 0) return errno == ECHILD ? 0 : -1;
+
+        FILE *children = fopen("/proc/thread-self/children", "r");
+        if (!children) return -1;
+        int pid;
+        int found = fscanf(children, "%d", &pid);
+        fclose(children);
+        if (found != 1 || pid <= 0) return -1;
+        if (kill(pid, SIGKILL) < 0 && errno != ESRCH) return -1;
+        if (waitpid(pid, NULL, 0) < 0) return -1;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: rusage_exec <result-file> <command> [args...]\n");
@@ -37,6 +58,15 @@ int main(int argc, char **argv) {
 
     signal(SIGINT, SIG_IGN);
     signal(SIGTERM, SIG_IGN);
+    sigset_t notifications, previous;
+    sigemptyset(&notifications);
+    sigaddset(&notifications, SIGUSR1);
+    sigaddset(&notifications, SIGCHLD);
+    if (sigprocmask(SIG_BLOCK, &notifications, &previous) < 0 ||
+        prctl(PR_SET_CHILD_SUBREAPER, 1L, 0L, 0L, 0L) < 0) {
+        perror("cannot supervise benchmark children");
+        return 2;
+    }
 
     long long started = now_ns();
     pid_t child = fork();
@@ -45,6 +75,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (child == 0) {
+        sigprocmask(SIG_SETMASK, &previous, NULL);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         execvp(argv[2], &argv[2]);
@@ -54,11 +85,25 @@ int main(int argc, char **argv) {
 
     int status = 0;
     struct rusage usage;
-    if (wait4(child, &status, 0, &usage) < 0) {
-        perror("wait4");
+    for (;;) {
+        pid_t done = wait4(child, &status, WNOHANG, &usage);
+        if (done == child) break;
+        if (done < 0) {
+            perror("wait4");
+            return 2;
+        }
+        int notification = sigwaitinfo(&notifications, NULL);
+        if (notification == SIGUSR1) kill(child, SIGKILL);
+        if (notification < 0 && errno != EINTR) {
+            perror("sigwaitinfo");
+            return 2;
+        }
+    }
+    long long reaped_at = now_ns();
+    if (reap_descendants() < 0) {
+        perror("cannot reap benchmark descendants");
         return 2;
     }
-    long long elapsed = now_ns() - started;
 
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     FILE *out = fopen(argv[1], "w");
@@ -67,7 +112,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     /* Linux reports ru_maxrss in kilobytes. */
-    fprintf(out, "exit=%d maxrss_kb=%ld elapsed_ns=%lld\n", code, usage.ru_maxrss, elapsed);
+    fprintf(out, "exit=%d maxrss_kb=%ld elapsed_ns=%lld reaped_ns=%lld\n",
+            code, usage.ru_maxrss, reaped_at - started, reaped_at);
     fclose(out);
     return code;
 }

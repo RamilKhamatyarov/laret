@@ -4,8 +4,8 @@ All tasks are open. Artifact analysis is not implementation completion. Each pro
 
 ## 1. Measurement correctness
 
-- [ ] 1.1 Implement complete per-run sample retention and explicit invalidity in the harness; add deterministic tests for missing/nonfinite values, failed samples, mixed statuses and exact summary counts. Document schema compatibility and verify historical schema-2 inputs remain readable with limitation labels.
-- [ ] 1.2 Implement minimum sample counts and balanced ordering with bounded additional noisy batches; verify scheduling/count tests cover five ordinary samples, ten cancellation/memory samples, discarded warm-ups, complete target rotations and smoke-only quick runs. Document actual counts and stopping rules.
+- [x] 1.1 Implement complete per-run sample retention and explicit invalidity in the harness; add deterministic tests for missing/nonfinite values, failed samples, mixed statuses and exact summary counts. Document schema compatibility and verify historical schema-2 inputs remain readable with limitation labels.
+- [x] 1.2 Implement minimum sample counts and balanced ordering with bounded additional noisy batches; verify scheduling/count tests cover five ordinary samples, ten cancellation/memory samples, discarded warm-ups, complete target rotations and smoke-only quick runs. Document actual counts and stopping rules.
 - [ ] 1.3 Replace blocking readiness admission with deadline-aware reading and implement process-tree termination/reaping for every timeout; test silent targets, partial lines, helper failures and descendants using controlled fixtures. Verify malformed cleanup markers cannot pass.
 - [ ] 1.4 Implement binary/source/build/runtime provenance and honest report labels for whole-process amortization, warm-up, wait4 RSS and display tolerances; add renderer/provenance tests and update measurement documentation without overwriting existing uncommitted work.
 
