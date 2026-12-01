@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import platform
 import shutil
@@ -51,6 +52,7 @@ SIGNAL_DELAY_SECONDS = 0.2
 # A target gets this long to finish shutting down before the harness gives up.
 SHUTDOWN_GRACE_SECONDS = 15.0
 READY_TIMEOUT_SECONDS = 60.0
+REAP_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass
@@ -89,6 +91,9 @@ class Measurement:
     checks: dict = field(default_factory=dict)
     passed: bool = True
     error: Optional[str] = None
+    samples: list[dict] = field(default_factory=list)
+    sample_counts: dict = field(default_factory=dict)
+    metric_ranges: dict = field(default_factory=dict)
 
 
 def require_linux() -> None:
@@ -147,7 +152,52 @@ def read_result(path: Path) -> dict:
         "code": int(fields["exit"]),
         "rss": int(fields["maxrss_kb"]),
         "elapsed_ms": int(fields["elapsed_ns"]) / 1_000_000.0,
+        "reaped_ns": int(fields["reaped_ns"]),
     }
+
+
+def kill_group(process) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def stop_helper(process) -> None:
+    # Keep the subreaper alive to collect the target and its descendants.
+    process.send_signal(signal.SIGUSR1)
+    try:
+        process.wait(timeout=REAP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        kill_group(process)
+        process.wait(timeout=REAP_TIMEOUT_SECONDS)
+        raise RuntimeError("benchmark helper did not confirm process-tree cleanup")
+
+
+def wait_for_readiness(stream, timeout: float) -> tuple[str, threading.Thread]:
+    ready = threading.Event()
+    found = []
+
+    def consume() -> None:
+        try:
+            for line in stream:
+                if not found and line.startswith("cancel ") and line.endswith("\n"):
+                    found.append(line)
+                    ready.set()
+                # Continue draining without retaining chatty output.
+        finally:
+            ready.set()
+
+    reader = threading.Thread(target=consume, daemon=True)
+    reader.start()
+    reported = ready.wait(timeout)
+    return (found[0] if reported and found else ""), reader
+
+
+def cleanup_order(tokens: list[str]) -> Optional[list[int]]:
+    if any(not token.isascii() or not token.isdecimal() for token in tokens):
+        return None
+    return [int(token) for token in tokens]
 
 
 def run_once(argv: list[str], cpus: set[int], timeout: float = 300.0) -> tuple[int, str, str, float, int]:
@@ -162,17 +212,24 @@ def run_once(argv: list[str], cpus: set[int], timeout: float = 300.0) -> tuple[i
         process = subprocess.Popen(
             [str(helper()), str(result_file), *argv],
             stdout=out, stderr=err, text=True, preexec_fn=pin_to(cpus),
+            start_new_session=True,
         )
         try:
             process.wait(timeout)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            stop_helper(process)
+            out.seek(0)
+            err.seek(0)
+            return 124, out.read(), err.read() + "\ntarget timed out", float("nan"), None
+        finally:
+            if process.poll() is None:
+                stop_helper(process)
         out.seek(0)
         err.seek(0)
-        if not result_file.exists():
-            return process.returncode, out.read(), err.read(), float("nan"), 0
-        result = read_result(result_file)
+        try:
+            result = read_result(result_file)
+        except (OSError, ValueError, KeyError) as exc:
+            return process.returncode, out.read(), err.read() + f"\ninvalid helper result: {exc}", float("nan"), None
         return result["code"], out.read(), err.read(), result["elapsed_ms"], result["rss"]
 
 
@@ -274,13 +331,9 @@ def scenario_pipeline(target: Target, cpus: set[int], lines: int, pattern: str) 
 
 
 def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Signals, marker: Path) -> Measurement:
-    """Start, wait for readiness, inject a signal, measure how long exiting takes.
-
-    A thread blocks in wait4 from the moment the signal is sent and stamps the
-    instant the kernel reports the exit, so latency is exact instead of falling
-    into Popen.wait's exponential backoff buckets.
-    """
-    params = {"workers": workers, "signal": sig.name}
+    """Measure signal send through the helper's observation of target reaping."""
+    expected_code = 128 + int(sig)
+    params = {"workers": workers, "signal": sig.name, "expected_exit_code": expected_code}
     marker.unlink(missing_ok=True)
     argv = [
         *target.argv, "bench", "cancel",
@@ -301,65 +354,41 @@ def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Si
             start_new_session=True,
         )
 
-        ready_line = ""
-        ready_deadline = time.perf_counter() + READY_TIMEOUT_SECONDS
-        while time.perf_counter() < ready_deadline:
-            line = process.stdout.readline()
-            if not line:
-                break
-            if line.startswith("cancel "):
-                ready_line = line
-                break
+        ready_line, drainer = wait_for_readiness(process.stdout, READY_TIMEOUT_SECONDS)
 
-        # Anything the target prints after readiness is drained on a thread,
-        # so a chatty shutdown can never block on a full stdout pipe.
-        drainer = threading.Thread(target=process.stdout.read, daemon=True)
-        drainer.start()
-
-        exited: dict = {}
-
-        def wait_for_exit() -> None:
-            # A blocking wait with no timeout is a single waitpid, stamped the
-            # moment the kernel reports the exit: no backoff buckets.
-            process.wait()
-            exited["at"] = time.perf_counter()
-
-        waiter = threading.Thread(target=wait_for_exit)
-        waiter.start()
-
-        if not ready_line:
-            os.killpg(process.pid, signal.SIGKILL)
-            waiter.join()
-            return Measurement(
-                target=target.name, scenario=f"D-cancel-{sig.name}", parameters=params,
-                passed=False, error="target never reported readiness",
-            )
-
-        time.sleep(SIGNAL_DELAY_SECONDS)
-        memory = resident_memory_kb(ready_line)
-        signalled_at = time.perf_counter()
-        os.killpg(process.pid, sig)
-
-        waiter.join(SHUTDOWN_GRACE_SECONDS)
-        timed_out = waiter.is_alive()
-        if timed_out:
-            os.killpg(process.pid, signal.SIGKILL)
-            waiter.join()
-        drainer.join(1.0)
-
-        latency_ms = None if timed_out else (exited["at"] - signalled_at) * 1000.0
-        result = read_result(result_file) if result_file.exists() else {"code": process.returncode, "rss": None}
+        try:
+            ready = summary_fields(ready_line, "cancel")
+            if ready.get("ready") != "true" or ready.get("workers") != str(workers):
+                raise ValueError("target never reported valid readiness")
+            pid = int(ready["pid"])
+            if pid <= 0 or pid == process.pid or os.getpgid(pid) != process.pid:
+                raise ValueError("ready pid is not in the benchmark target group")
+            time.sleep(SIGNAL_DELAY_SECONDS)
+            memory = resident_memory_kb(ready_line)
+            signalled_at = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+            os.killpg(process.pid, sig)
+            process.wait(timeout=SHUTDOWN_GRACE_SECONDS)
+            result = read_result(result_file)
+            latency_ms = (result["reaped_ns"] - signalled_at) / 1_000_000
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+            return Measurement(target.name, f"D-cancel-{sig.name}", params, passed=False, error=str(exc))
+        finally:
+            if process.poll() is None:
+                stop_helper(process)
+            drainer.join(REAP_TIMEOUT_SECONDS)
+            if drainer.is_alive():
+                raise RuntimeError("benchmark stdout still open after process-tree cleanup")
+            process.stdout.close()
         err.seek(0)
         stderr = err.read()
 
-    expected_code = 128 + int(sig)
     recorded = marker.read_text().split() if marker.exists() else []
-    order = [int(value) for value in recorded if value.strip().isdigit()]
+    order = cleanup_order(recorded)
     checks = {
         "exit_code": result["code"] == expected_code,
-        "all_cleanups_ran": len(order) == workers,
+        "all_cleanups_ran": order is not None and len(order) == workers,
         "reverse_registration_order": order == list(range(workers - 1, -1, -1)),
-        "within_grace_period": not timed_out,
+        "within_grace_period": 0 <= latency_ms <= SHUTDOWN_GRACE_SECONDS * 1000,
     }
     passed = all(checks.values())
     return Measurement(
@@ -411,6 +440,51 @@ def transparent_hugepage_mode() -> Optional[str]:
     return text[start + 1:end] if 0 <= start < end else text.strip() or None
 
 
+METRICS = (
+    "wall_clock_ms", "overhead_us_per_unit", "peak_rss_kb",
+    "cancellation_latency_ms", "settle_ms", "rss_anon_kb", "rss_file_kb",
+    "anon_huge_pages_kb",
+)
+
+
+def sample_record(run: Measurement) -> dict:
+    record = asdict(run)
+    for key in ("samples", "sample_counts", "metric_ranges"):
+        record.pop(key)
+    required = {"peak_rss_kb", "exit_code"}
+    if run.scenario.startswith("D-cancel-"):
+        required.add("cancellation_latency_ms")
+        boundary = "signal-send to helper wait4 observation of target exit (CLOCK_MONOTONIC)"
+    else:
+        required.add("wall_clock_ms")
+        boundary = "helper monotonic fork through target wait4 completion"
+    if run.scenario == "B-storm":
+        required.add("settle_ms")
+    units = run.parameters.get("tasks", run.parameters.get("lines", 0))
+    if run.scenario in ("A-fanout", "C-pipeline") and units:
+        required.add("overhead_us_per_unit")
+    reasons = []
+    for name in (*METRICS, "exit_code"):
+        value = record[name]
+        if value is None:
+            if name in required:
+                reasons.append(f"missing {name}")
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            reasons.append(f"invalid {name}")
+            # Preserve the invalid observation without writing non-standard JSON NaN/Infinity.
+            record[name] = repr(value)
+        elif name != "exit_code" and value < 0:
+            reasons.append(f"negative {name}")
+    if not run.passed or run.error or not all(run.checks.values()):
+        reasons.append("run or correctness check failed")
+    expected_exit = (128 + (15 if run.scenario.endswith("SIGTERM") else 2)
+                     if run.scenario.startswith("D-cancel-") else 0)
+    if run.exit_code is not None and run.exit_code != expected_exit:
+        reasons.append(f"unexpected exit_code (expected {expected_exit})")
+    record.update(valid=not reasons, invalid_reasons=reasons, measurement_boundary=boundary)
+    return record
+
+
 def combine(runs: list[Measurement]) -> Measurement:
     """Fold repeated runs of one scenario into a single row.
 
@@ -419,12 +493,25 @@ def combine(runs: list[Measurement]) -> Measurement:
     """
     import statistics
 
-    def median(field_name: str):
-        values = [getattr(r, field_name) for r in runs if getattr(r, field_name) is not None]
-        return statistics.median(values) if values else None
-
+    if not runs:
+        raise ValueError("cannot combine an empty sample set")
     first = runs[0]
-    checks = {name: all(r.checks.get(name, False) for r in runs) for name in first.checks}
+    if any((r.target, r.scenario, r.parameters) !=
+           (first.target, first.scenario, first.parameters) for r in runs):
+        raise ValueError("cannot combine different targets or workloads")
+    records = [sample_record(run) for run in runs]
+    valid = [r for r in records if r["valid"]]
+
+    def values(field_name: str):
+        return [r[field_name] for r in valid if r[field_name] is not None]
+
+    def median(field_name: str):
+        items = values(field_name)
+        return statistics.median(items) if items else None
+
+    names = set().union(*(r.checks for r in runs))
+    checks = {name: all(r.checks.get(name, False) for r in runs) for name in sorted(names)}
+    checks["measurement_valid"] = len(valid) == len(records)
     return Measurement(
         target=first.target,
         scenario=first.scenario,
@@ -434,7 +521,7 @@ def combine(runs: list[Measurement]) -> Measurement:
         peak_rss_kb=median("peak_rss_kb"),
         cancellation_latency_ms=median("cancellation_latency_ms"),
         cancellation_latency_samples_ms=[
-            r.cancellation_latency_ms for r in runs if r.cancellation_latency_ms is not None
+            r["cancellation_latency_ms"] for r in valid if r["cancellation_latency_ms"] is not None
         ],
         settle_ms=median("settle_ms"),
         rss_anon_kb=median("rss_anon_kb"),
@@ -442,8 +529,13 @@ def combine(runs: list[Measurement]) -> Measurement:
         anon_huge_pages_kb=median("anon_huge_pages_kb"),
         exit_code=first.exit_code if all(r.exit_code == first.exit_code for r in runs) else None,
         checks=checks,
-        passed=all(r.passed for r in runs),
-        error=next((r.error for r in runs if r.error), None),
+        passed=all(checks.values()),
+        error=next((r.error for r in runs if r.error), None) or
+              ("invalid samples retained; comparison is incomplete" if len(valid) != len(records) else None),
+        samples=records,
+        sample_counts={"attempted": len(records), "valid": len(valid), "invalid": len(records) - len(valid)},
+        metric_ranges={name: {"count": len(values(name)), "min": min(values(name)), "max": max(values(name))}
+                       for name in METRICS if values(name)},
     )
 
 
@@ -504,6 +596,53 @@ def default_targets() -> list[Target]:
     ]
 
 
+def balanced_repeats(requested: int, target_count: int, quick: bool) -> int:
+    if requested < 1 or target_count < 1:
+        raise ValueError("sample and target counts must be positive")
+    if quick:
+        return requested
+    # Every case measures RSS, so the ten-sample memory minimum applies to all cases.
+    minimum = max(10, requested)
+    return ((minimum + target_count - 1) // target_count) * target_count
+
+
+def warm_up(targets: list[Target], cpus: set[int]) -> list[dict]:
+    records = []
+    for target in targets:
+        print(f"== warm-up {target.name}", file=sys.stderr)
+        records.append(sample_record(scenario_fanout(target, cpus, 100)))
+    return records
+
+
+def noisy_samples(runs: list[Measurement], relative_range: float = 0.2) -> bool:
+    combined = combine(runs)
+    if not combined.passed:
+        return False
+    for name, observed in combined.metric_ranges.items():
+        middle = getattr(combined, name)
+        if middle > 0 and (observed["max"] - observed["min"]) / middle > relative_range:
+            return True
+    return False
+
+
+def collect_samples(targets: list[Target], run: Callable[[Target], Measurement],
+                    repeats: int, quick: bool, max_batches: int = 3) -> tuple[dict, bool]:
+    if max_batches < 1:
+        raise ValueError("max_batches must be positive")
+    count = balanced_repeats(repeats, len(targets), quick)
+    samples = {t.name: [] for t in targets}
+    for batch in range(1 if quick else max_batches):
+        for repeat in range(count):
+            shift = repeat % len(targets)
+            for target in targets[shift:] + targets[:shift]:
+                samples[target.name].append(run(target))
+        if quick or any(not combine(runs).passed for runs in samples.values()):
+            return samples, False
+        if not any(noisy_samples(runs) for runs in samples.values()):
+            return samples, False
+    return samples, True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default="results.json", help="where to write results")
@@ -519,10 +658,12 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true", help="reduced scales, for the correctness gate in CI")
     parser.add_argument("--no-warmup", action="store_true", help="skip the discarded warm-up run")
     parser.add_argument("--repeat", type=int, default=None,
-                        help="runs per scenario, reported as the median (default 3, or 1 with --quick)")
+                        help="minimum samples per scenario (default 10; rounded to complete target rotations)")
     parser.add_argument("--repeat-cancel", type=int, default=None,
                         help="runs per Scenario D signal, whose night-to-night spread is wide "
-                             "(default 9, or 1 with --quick)")
+                             "(default 10, or 1 with --quick)")
+    parser.add_argument("--max-sample-batches", type=int, default=3,
+                        help="maximum balanced batches for noisy cases (default 3)")
     args = parser.parse_args()
 
     require_linux()
@@ -532,13 +673,17 @@ def main() -> int:
         sys.exit(f"CPUs {sorted(unavailable)} are not available to this process; cannot pin to {args.cpus}")
 
     if args.repeat is None:
-        args.repeat = 1 if args.quick else 3
+        args.repeat = 1 if args.quick else 10
     if args.repeat < 1:
         sys.exit("--repeat must be at least 1")
     if args.repeat_cancel is None:
-        args.repeat_cancel = 1 if args.quick else 9
+        args.repeat_cancel = 1 if args.quick else 10
     if args.repeat_cancel < 1:
         sys.exit("--repeat-cancel must be at least 1")
+    if args.max_sample_batches < 1:
+        sys.exit("--max-sample-batches must be at least 1")
+    if args.no_warmup and not args.quick:
+        sys.exit("--no-warmup is permitted only for correctness smoke runs (--quick)")
 
     if args.quick:
         args.tasks = [100]
@@ -562,11 +707,8 @@ def main() -> int:
     marker = HERE / "cleanup-order.txt"
     measurements: list[Measurement] = []
 
-    # Warm up thread pools and hot paths once per target, then discard.
-    if not args.no_warmup:
-        for target in targets:
-            print(f"== warm-up {target.name}", file=sys.stderr)
-            run_once([*target.argv, "bench", "fanout", "--tasks", "100", "--jobs", "0"], cpus, timeout=120)
+    # Separate processes warm filesystem caches, not the measured process's JIT.
+    warmups = [] if args.no_warmup else warm_up(targets, cpus)
 
     # Scenario-major, with the target order rotated on every repeat. Running
     # each target's whole suite in turn put the same target last every time,
@@ -585,14 +727,12 @@ def main() -> int:
 
     for key, run in scenarios:
         print(f"== scenario {key}", file=sys.stderr)
-        samples: dict[str, list[Measurement]] = {t.name: [] for t in targets}
         repeats = args.repeat_cancel if key.startswith("D-") else args.repeat
-        for repeat in range(repeats):
-            shift = repeat % len(targets)
-            for target in targets[shift:] + targets[:shift]:
-                samples[target.name].append(run(target))
+        samples, unresolved_noise = collect_samples(targets, run, repeats, args.quick, args.max_sample_batches)
         for target in targets:
-            measurements.append(combine(samples[target.name]))
+            combined = combine(samples[target.name])
+            combined.parameters["unresolved_variability"] = unresolved_noise
+            measurements.append(combined)
 
     marker.unlink(missing_ok=True)
 
@@ -605,11 +745,14 @@ def main() -> int:
         "quick": args.quick,
         "repeats": args.repeat,
         "repeats_cancel": args.repeat_cancel,
+        "sampling_policy": {"max_batches": args.max_sample_batches, "relative_range_limit": 0.2,
+                            "warmup_processes": warmups, "quick_is_smoke_only": args.quick},
         "measurements": [asdict(m) for m in measurements],
     }
-    Path(args.out).write_text(json.dumps(document, indent=2) + "\n")
+    Path(args.out).write_text(json.dumps(document, indent=2, allow_nan=False) + "\n")
 
     failures = [m for m in measurements if not m.passed]
+    warmup_failed = any(not r["valid"] for r in warmups)
     for measurement in failures:
         failed = [name for name, ok in measurement.checks.items() if not ok] or ["run"]
         print(
@@ -618,7 +761,9 @@ def main() -> int:
             file=sys.stderr,
         )
     print(f"{len(measurements) - len(failures)}/{len(measurements)} measurements passed", file=sys.stderr)
-    return 1 if failures else 0
+    if warmup_failed:
+        print("FAIL: discarded warm-up failed correctness or measurement validation", file=sys.stderr)
+    return 1 if failures or warmup_failed else 0
 
 
 if __name__ == "__main__":

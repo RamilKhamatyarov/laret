@@ -1,0 +1,89 @@
+site_name: Laret
+site_description: A Cobra-like CLI framework for Kotlin with GraalVM Native Image support
+site_url: https://ramilkhamatyarov.github.io/laret/
+repo_url: https://github.com/RamilKhamatyarov/laret
+repo_name: RamilKhamatyarov/laret
+edit_uri: edit/main/
+docs_dir: docs
+theme:
+  name: material
+  custom_dir: @resource(overrides)@
+  logo: assets/laret.svg
+  favicon: assets/laret.svg
+  font: false
+  features:
+    - content.action.edit
+    - content.code.copy
+    - content.tabs.link
+    - navigation.tabs
+    - navigation.top
+  palette:
+    - scheme: default
+      primary: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark theme
+    - scheme: slate
+      primary: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light theme
+extra_css:
+  - assets/brand.css
+hooks:
+  - @resource(source_links.py)@
+markdown_extensions:
+  - tables
+  - admonition
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.tabbed:
+      alternate_style: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}}
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+plugins:
+  - search
+  - i18n:
+      docs_structure: folder
+      fallback_to_default: true
+      languages:
+        - locale: en
+          name: English
+          default: true
+          build: true
+        - locale: es
+          name: Español
+          build: true
+          nav_translations:
+            Guide: Guía
+            Home: Inicio
+            Managed sidecar manifest: Manifiesto de complementos externos
+            Reference: Referencia
+            Files and data: Archivos y datos
+            Workflows: Flujos de trabajo
+            Runtime: Ejecución
+            Developer tools: Herramientas de desarrollo
+            Other commands: Otros comandos
+            Overview: Resumen
+            Benchmarks: Rendimiento
+            Measurements: Mediciones
+            Changelog: Novedades
+            Releases: Versiones
+nav:
+  - Guide:
+      - Home: index.md
+      - Managed sidecar manifest: managed-sidecar-manifest.md
+  - Reference:
+      - Files and data: @groups(file dir diff fmt echo upper)@
+      - Workflows: @groups(pipe parallel watch history undo redo prompt)@
+      - Runtime: @groups(config env middleware proc net sys stats locale i18n)@
+      - Developer tools: @groups(check completion doc mcp new plugin schema update)@
+      - Other commands: @groups(*)@
+  - Benchmarks:
+      - Measurements: benchmarks/index.md
+  - Changelog:
+      - Releases: changelog/index.md

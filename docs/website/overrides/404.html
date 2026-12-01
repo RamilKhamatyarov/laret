@@ -1,0 +1,22 @@
+{% extends "main.html" %}
+{% block content %}
+<h1 id="missing-title">404: Page not found</h1>
+<p><a id="missing-home" href="{{ config.site_url }}">Documentation home</a></p>
+<button id="missing-search" type="button" class="md-button">Search documentation</button>
+<script>
+  const home = document.getElementById("missing-home");
+  const root = new URL(home.href).pathname.replace(/es\/$/, "");
+  const spanish = location.pathname.startsWith(root + "es/");
+  if (spanish) {
+    document.documentElement.lang = "es";
+    document.getElementById("missing-title").textContent = "404: Página no encontrada";
+    document.getElementById("missing-search").textContent = "Buscar en la documentación";
+    home.textContent = "Inicio de la documentación";
+  }
+  home.href = root + (spanish ? "es/" : "");
+  document.getElementById("missing-search").addEventListener("click", () => {
+    document.getElementById("__search").checked = true;
+    document.querySelector("[data-md-component=search-query]").focus();
+  });
+</script>
+{% endblock %}

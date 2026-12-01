@@ -1,0 +1,934 @@
+{
+  "schema_version": 2,
+  "provenance": {
+    "laret_commit": "bf3ce3bc9783595c4e8a306a48b579e93ae41120",
+    "date": "2026-11-22 11:20:12 +0000",
+    "host": "runnervm0hi8g",
+    "kernel": "7.0.0-1020-azure",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "pinned_cpus": "0-3",
+    "transparent_hugepage": "madvise",
+    "go": "/home/runner/work/laret/laret/benchmarks/cobra/bench-cobra: go1.23.12",
+    "rust": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "jdk": "openjdk version \"25.0.2\" 2026-01-20",
+    "graalvm": "GraalVM CE 25.0.2+10.1",
+    "target_runtime": {
+      "Laret JVM": "GraalVM CE 25.0.2+10.1",
+      "Laret native": "GraalVM CE 25.0.2+10.1"
+    }
+  },
+  "requested_targets": [
+    "Cobra",
+    "clap",
+    "picocli",
+    "Laret JVM",
+    "Laret native"
+  ],
+  "not_requested_targets": [],
+  "skipped_targets": [],
+  "quick": false,
+  "repeats": 3,
+  "repeats_cancel": 9,
+  "measurements": [
+    {
+      "target": "Cobra",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 1000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 2.970214,
+      "overhead_us_per_unit": 2.970214,
+      "peak_rss_kb": 5940,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "clap",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 1000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 2.227764,
+      "overhead_us_per_unit": 2.227764,
+      "peak_rss_kb": 3960,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "picocli",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 1000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 210.179437,
+      "overhead_us_per_unit": 210.179437,
+      "peak_rss_kb": 131544,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret JVM",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 1000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 229.007306,
+      "overhead_us_per_unit": 229.007306,
+      "peak_rss_kb": 137784,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret native",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 1000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 7.00784,
+      "overhead_us_per_unit": 7.00784,
+      "peak_rss_kb": 29848,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Cobra",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 10000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 5.846333,
+      "overhead_us_per_unit": 0.5846332999999999,
+      "peak_rss_kb": 7028,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "clap",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 10000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 7.849267,
+      "overhead_us_per_unit": 0.7849267,
+      "peak_rss_kb": 7112,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "picocli",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 10000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 252.107848,
+      "overhead_us_per_unit": 25.2107848,
+      "peak_rss_kb": 157512,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret JVM",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 10000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 307.140509,
+      "overhead_us_per_unit": 30.714050900000004,
+      "peak_rss_kb": 142440,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret native",
+      "scenario": "A-fanout",
+      "parameters": {
+        "tasks": 10000,
+        "jobs": 0,
+        "repeats": 3
+      },
+      "wall_clock_ms": 18.931527,
+      "overhead_us_per_unit": 1.8931527,
+      "peak_rss_kb": 36392,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "completed": true,
+        "sum": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Cobra",
+      "scenario": "B-storm",
+      "parameters": {
+        "events": 10000,
+        "window_ms": 50,
+        "debounce_ms": 150,
+        "repeats": 3
+      },
+      "wall_clock_ms": 453.673404,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 5924,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": 150.455,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "events_delivered": true,
+        "coalesced_to_one_run": true,
+        "settle_reported": true,
+        "settled_after_debounce": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "clap",
+      "scenario": "B-storm",
+      "parameters": {
+        "events": 10000,
+        "window_ms": 50,
+        "debounce_ms": 150,
+        "repeats": 3
+      },
+      "wall_clock_ms": 454.405379,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 3664,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": 151.414,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "events_delivered": true,
+        "coalesced_to_one_run": true,
+        "settle_reported": true,
+        "settled_after_debounce": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "picocli",
+      "scenario": "B-storm",
+      "parameters": {
+        "events": 10000,
+        "window_ms": 50,
+        "debounce_ms": 150,
+        "repeats": 3
+      },
+      "wall_clock_ms": 646.921382,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 131588,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": 150.174,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "events_delivered": true,
+        "coalesced_to_one_run": true,
+        "settle_reported": true,
+        "settled_after_debounce": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret JVM",
+      "scenario": "B-storm",
+      "parameters": {
+        "events": 10000,
+        "window_ms": 50,
+        "debounce_ms": 150,
+        "repeats": 3
+      },
+      "wall_clock_ms": 831.866072,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 168768,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": 151.647,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "events_delivered": true,
+        "coalesced_to_one_run": true,
+        "settle_reported": true,
+        "settled_after_debounce": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret native",
+      "scenario": "B-storm",
+      "parameters": {
+        "events": 10000,
+        "window_ms": 50,
+        "debounce_ms": 150,
+        "repeats": 3
+      },
+      "wall_clock_ms": 460.460865,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 44548,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": 150.207,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "events_delivered": true,
+        "coalesced_to_one_run": true,
+        "settle_reported": true,
+        "settled_after_debounce": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Cobra",
+      "scenario": "C-pipeline",
+      "parameters": {
+        "lines": 100000,
+        "pattern": "7",
+        "repeats": 3
+      },
+      "wall_clock_ms": 17.031311,
+      "overhead_us_per_unit": 0.17031311,
+      "peak_rss_kb": 7796,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "all_stages_completed": true,
+        "lines_correct": true,
+        "streaming": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "clap",
+      "scenario": "C-pipeline",
+      "parameters": {
+        "lines": 100000,
+        "pattern": "7",
+        "repeats": 3
+      },
+      "wall_clock_ms": 26.055183,
+      "overhead_us_per_unit": 0.26055183,
+      "peak_rss_kb": 3688,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "all_stages_completed": true,
+        "lines_correct": true,
+        "streaming": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "picocli",
+      "scenario": "C-pipeline",
+      "parameters": {
+        "lines": 100000,
+        "pattern": "7",
+        "repeats": 3
+      },
+      "wall_clock_ms": 266.4157,
+      "overhead_us_per_unit": 2.6641570000000003,
+      "peak_rss_kb": 138652,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "all_stages_completed": true,
+        "lines_correct": true,
+        "streaming": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret JVM",
+      "scenario": "C-pipeline",
+      "parameters": {
+        "lines": 100000,
+        "pattern": "7",
+        "repeats": 3
+      },
+      "wall_clock_ms": 266.900934,
+      "overhead_us_per_unit": 2.66900934,
+      "peak_rss_kb": 156308,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "all_stages_completed": true,
+        "lines_correct": true,
+        "streaming": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret native",
+      "scenario": "C-pipeline",
+      "parameters": {
+        "lines": 100000,
+        "pattern": "7",
+        "repeats": 3
+      },
+      "wall_clock_ms": 28.640398,
+      "overhead_us_per_unit": 0.28640398,
+      "peak_rss_kb": 42640,
+      "cancellation_latency_ms": null,
+      "cancellation_latency_samples_ms": [],
+      "settle_ms": null,
+      "rss_anon_kb": null,
+      "rss_file_kb": null,
+      "anon_huge_pages_kb": null,
+      "exit_code": 0,
+      "checks": {
+        "all_stages_completed": true,
+        "lines_correct": true,
+        "streaming": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Cobra",
+      "scenario": "D-cancel-SIGTERM",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGTERM",
+        "expected_exit_code": 143,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 6896,
+      "cancellation_latency_ms": 1.1655529999643477,
+      "cancellation_latency_samples_ms": [
+        1.035768000065218,
+        1.171767000073487,
+        1.052301999948213,
+        1.1655529999643477,
+        1.2595910000072763,
+        1.1760080000158268,
+        1.086020999991888,
+        1.22192100002394,
+        1.1064610000630637
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 2236,
+      "rss_file_kb": 4900,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 143,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "clap",
+      "scenario": "D-cancel-SIGTERM",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGTERM",
+        "expected_exit_code": 143,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 3724,
+      "cancellation_latency_ms": 3.12800699998661,
+      "cancellation_latency_samples_ms": [
+        0.8994019999590819,
+        6.827459000078306,
+        0.9199770000805074,
+        3.6931769999455355,
+        3.220262000013463,
+        3.12800699998661,
+        3.6219080000137183,
+        0.9177089999639065,
+        2.4797050000415766
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 504,
+      "rss_file_kb": 3384,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 143,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "picocli",
+      "scenario": "D-cancel-SIGTERM",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGTERM",
+        "expected_exit_code": 143,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 157380,
+      "cancellation_latency_ms": 29.823231000023043,
+      "cancellation_latency_samples_ms": [
+        27.906823999956032,
+        32.47228499992616,
+        32.81289500000639,
+        30.50361599991902,
+        24.953535000008742,
+        29.823231000023043,
+        26.650939999967704,
+        32.26372699998592,
+        28.955029000030663
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 90680,
+      "rss_file_kb": 66076,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 143,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret JVM",
+      "scenario": "D-cancel-SIGTERM",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGTERM",
+        "expected_exit_code": 143,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 144740,
+      "cancellation_latency_ms": 30.714761000012913,
+      "cancellation_latency_samples_ms": [
+        29.787988999942172,
+        30.714761000012913,
+        30.05610799993974,
+        34.54749799993806,
+        35.66239700001006,
+        41.44680199999584,
+        26.646978000030686,
+        26.777768999977525,
+        50.08402999999362
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 77540,
+      "rss_file_kb": 65564,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 143,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret native",
+      "scenario": "D-cancel-SIGTERM",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGTERM",
+        "expected_exit_code": 143,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 38912,
+      "cancellation_latency_ms": 4.779235000000881,
+      "cancellation_latency_samples_ms": [
+        4.889019999950506,
+        4.091156999947998,
+        5.431675999943764,
+        4.63740999998663,
+        2.8865019999102515,
+        7.497642999965137,
+        2.961291000019628,
+        4.779235000000881,
+        7.512356999995973
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 3844,
+      "rss_file_kb": 34124,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 143,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Cobra",
+      "scenario": "D-cancel-SIGINT",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGINT",
+        "expected_exit_code": 130,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 6948,
+      "cancellation_latency_ms": 1.1278279999942242,
+      "cancellation_latency_samples_ms": [
+        3.3295539999471657,
+        1.1035420000098384,
+        1.0684610000453176,
+        1.2950839999348318,
+        1.1278279999942242,
+        1.019949000010456,
+        1.2108700000226236,
+        1.1724929998990774,
+        1.104136999970251
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 2160,
+      "rss_file_kb": 4900,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 130,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "clap",
+      "scenario": "D-cancel-SIGINT",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGINT",
+        "expected_exit_code": 130,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 3656,
+      "cancellation_latency_ms": 2.622995000024275,
+      "cancellation_latency_samples_ms": [
+        0.9199219999800334,
+        2.622995000024275,
+        0.8870689999866954,
+        1.0780039999644941,
+        2.871580999908474,
+        3.20413000008557,
+        3.5342749999927037,
+        0.9063469999546214,
+        3.1592039999850385
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 504,
+      "rss_file_kb": 3396,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 130,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "picocli",
+      "scenario": "D-cancel-SIGINT",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGINT",
+        "expected_exit_code": 130,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 158356,
+      "cancellation_latency_ms": 30.842411999969954,
+      "cancellation_latency_samples_ms": [
+        31.24956099998144,
+        25.296561000004658,
+        35.59462300006544,
+        30.842411999969954,
+        27.555065999990802,
+        31.600982999975713,
+        28.947718000040368,
+        30.687569999940933,
+        35.17838599998413
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 90620,
+      "rss_file_kb": 66012,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 130,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret JVM",
+      "scenario": "D-cancel-SIGINT",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGINT",
+        "expected_exit_code": 130,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 143844,
+      "cancellation_latency_ms": 31.883188000051632,
+      "cancellation_latency_samples_ms": [
+        31.728691000012077,
+        38.19997699997657,
+        29.88659799996185,
+        28.809310000042387,
+        39.17736399989735,
+        31.883188000051632,
+        32.24568999996791,
+        37.28444099999706,
+        26.74597200007156
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 76664,
+      "rss_file_kb": 65568,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 130,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    },
+    {
+      "target": "Laret native",
+      "scenario": "D-cancel-SIGINT",
+      "parameters": {
+        "workers": 500,
+        "signal": "SIGINT",
+        "expected_exit_code": 130,
+        "repeats": 9
+      },
+      "wall_clock_ms": null,
+      "overhead_us_per_unit": null,
+      "peak_rss_kb": 38940,
+      "cancellation_latency_ms": 4.856323000012708,
+      "cancellation_latency_samples_ms": [
+        5.701749999957428,
+        3.9364709999745173,
+        3.3099400000082824,
+        4.689847999998165,
+        5.0050510000119175,
+        5.123130000015408,
+        4.856323000012708,
+        4.522572000041691,
+        6.664029999910781
+      ],
+      "settle_ms": null,
+      "rss_anon_kb": 3868,
+      "rss_file_kb": 34124,
+      "anon_huge_pages_kb": 0,
+      "exit_code": 130,
+      "checks": {
+        "exit_code": true,
+        "all_cleanups_ran": true,
+        "reverse_registration_order": true,
+        "within_grace_period": true
+      },
+      "passed": true,
+      "error": null
+    }
+  ]
+}

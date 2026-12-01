@@ -3,6 +3,7 @@ package io.github.laretframework.doc
 import io.github.laretframework.core.CliApp
 import io.github.laretframework.doc.generators.GroffDocGenerator
 import io.github.laretframework.doc.generators.MarkdownDocGenerator
+import io.github.laretframework.doc.generators.SiteConfigTemplate
 import io.github.laretframework.doc.prose.ProseProvider
 import io.github.laretframework.doc.prose.ResourceProseProvider
 import io.github.laretframework.doc.validation.DocValidator
@@ -50,6 +51,24 @@ class DocGenerateCommand(private val app: CliApp) {
         provider: ProseProvider = ResourceProseProvider(),
         strict: Boolean = false,
         includeHidden: Boolean = false,
+    ): List<Path> = generate(format, lang, outputDir, provider, strict, includeHidden, null)
+
+    fun runForSite(
+        template: Path,
+        outputDir: Path,
+        strict: Boolean = false,
+        includeHidden: Boolean = false,
+    ): List<Path> =
+        generate(DocFormat.MARKDOWN, ALL, outputDir, ResourceProseProvider(), strict, includeHidden, template)
+
+    private fun generate(
+        format: DocFormat,
+        lang: String,
+        outputDir: Path,
+        provider: ProseProvider,
+        strict: Boolean,
+        includeHidden: Boolean,
+        template: Path?,
     ): List<Path> {
         val languages = resolveLanguages(format, lang)
 
@@ -64,7 +83,11 @@ class DocGenerateCommand(private val app: CliApp) {
             .toMutableList()
 
         if (generator is MarkdownDocGenerator) {
-            files += generator.mkdocsYaml(app, languages)
+            files += if (template == null) {
+                generator.mkdocsYaml(app, languages)
+            } else {
+                DocFile("mkdocs.yml", SiteConfigTemplate.render(app, template, outputDir))
+            }
         }
 
         var report = DocValidator.validate(files)
@@ -77,7 +100,10 @@ class DocGenerateCommand(private val app: CliApp) {
 
         report.errors.forEach { System.err.println(yellowBold("[doc] warning: $it")) }
 
-        return files.map { write(outputDir, it) }
+        return files.map {
+            val dir = if (template != null && it.relativePath != "mkdocs.yml") outputDir.resolve("docs") else outputDir
+            write(dir, it)
+        }
     }
 
     /**

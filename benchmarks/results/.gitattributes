@@ -1,0 +1,2 @@
+# Preserve the original artifact bytes across checkouts.
+*/results.json -text

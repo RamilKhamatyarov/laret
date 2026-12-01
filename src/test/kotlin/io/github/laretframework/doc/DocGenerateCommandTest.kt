@@ -1,6 +1,9 @@
 package io.github.laretframework.doc
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import io.github.laretframework.core.CliApp
+import io.github.laretframework.doc.generators.SiteConfigTemplate
 import io.github.laretframework.doc.prose.Prose
 import io.github.laretframework.doc.prose.ProseProvider
 import io.github.laretframework.model.Command
@@ -52,6 +55,33 @@ class DocGenerateCommandTest {
         assertTrue(Files.exists(commandPage))
         assertTrue(Files.exists(outputDir.resolve("mkdocs.yml")), "mkdocs.yml must be generated for Markdown")
         assertTrue(Files.exists(outputDir.resolve("en/index.md")))
+    }
+
+    @Test
+    fun test_site_template_quotes_navigation_and_resolves_paths_from_generated_config() {
+        val name = "read: 'value'"
+        val group = CommandGroup(name = "tools", commands = listOf(Command(name)))
+        val app = CliApp(name = "laret", groups = listOf(group))
+        val source = Files.createDirectories(outputDir.resolve("template folder"))
+        val template = Files.writeString(
+            source.resolve("site.in"),
+            "asset: @resource(logo.svg)@\nnav:\n  - Reference: @groups(*)@\n",
+        )
+        val site = outputDir.resolve("built site")
+        val config = SiteConfigTemplate.render(app, template, site)
+        val parsed = ObjectMapper(YAMLFactory()).readTree(config)
+
+        assertEquals("tools/$name.md", parsed.at("/nav/0/Reference/0/tools/1")[name].asText())
+        assertEquals(source.resolve("logo.svg"), site.resolve(parsed["asset"].asText()).normalize())
+    }
+
+    @Test
+    fun test_site_generation_writes_one_config_outside_the_localized_content_tree() {
+        val written = DocGenerateCommand(app).runForSite(Path.of("docs/website/mkdocs.yml.in"), outputDir)
+
+        assertEquals(listOf(outputDir.resolve("mkdocs.yml")), written.filter { it.fileName.toString() == "mkdocs.yml" })
+        assertTrue(outputDir.resolve("docs/en/file/create.md") in written)
+        assertTrue(outputDir.resolve("docs/es/file/create.md") in written)
     }
 
     @Test

@@ -478,6 +478,7 @@ fun buildLaretApp(): CliApp = cli(
                 completer = StaticCompleter("en", "es", "all"),
             )
             option("o", "output-dir", "Output directory", "docs", true)
+            option("t", "site-template", "MkDocs publication template (requires --format md --lang all)", "", true)
             option("s", "strict", "Fail on missing files, broken see_also links, or orphans", "", false)
             option("H", "include-hidden", "Document hidden commands with an [INTERNAL] badge", "", false)
 
@@ -493,13 +494,19 @@ fun buildLaretApp(): CliApp = cli(
                 val outputDir = File(ctx.option("output-dir").ifBlank { "docs" }).toPath()
 
                 try {
-                    val written = DocGenerateCommand(app).run(
-                        format = format,
-                        lang = lang,
-                        outputDir = outputDir,
-                        strict = ctx.optionBool("strict"),
-                        includeHidden = ctx.optionBool("include-hidden"),
-                    )
+                    val generator = DocGenerateCommand(app)
+                    val template = ctx.option("site-template")
+                    val strict = ctx.optionBool("strict")
+                    val includeHidden = ctx.optionBool("include-hidden")
+                    val written = if (template.isBlank()) {
+                        generator.run(format, lang, outputDir, strict = strict, includeHidden = includeHidden)
+                    } else {
+                        if (format != DocFormat.MARKDOWN || lang != DocGenerateCommand.ALL) {
+                            System.err.println("--site-template requires --format md --lang all")
+                            exitProcess(1)
+                        }
+                        generator.runForSite(File(template).toPath(), outputDir, strict, includeHidden)
+                    }
                     written.forEach { println("created: $it") }
                     println("Generated ${written.size} doc file(s) in $outputDir")
                 } catch (e: DocValidationException) {
