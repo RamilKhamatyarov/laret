@@ -37,12 +37,14 @@ data class MarkdownLink(val text: String, val target: String) {
  */
 object MarkdownLinkExtractor {
 
-    private val FENCED_CODE = Regex("(?s)```.*?```")
+    private val FENCED_CODE = Regex("(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\\1[ \\t]*$|\\z)")
     private val INLINE_CODE = Regex("`[^`\\n]*`")
     private val LINK = Regex("""\[(.*?)]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)""")
 
     /** Removes fenced and inline code spans so their contents are ignored. */
-    fun stripCode(markdown: String): String = markdown.replace(FENCED_CODE, "").replace(INLINE_CODE, "")
+    internal fun stripFences(markdown: String): String = markdown.replace(FENCED_CODE, "")
+
+    fun stripCode(markdown: String): String = stripFences(markdown).replace(INLINE_CODE, "")
 
     /** Every `[text](target)` link outside of code spans, in document order. */
     fun extract(markdown: String): List<MarkdownLink> = LINK.findAll(stripCode(markdown))

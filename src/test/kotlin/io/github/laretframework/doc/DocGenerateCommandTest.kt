@@ -76,6 +76,19 @@ class DocGenerateCommandTest {
     }
 
     @Test
+    fun test_site_navigation_lists_each_registered_guide_once_for_both_locales() {
+        val template = Files.writeString(
+            outputDir.resolve("site.in"),
+            "nav:\n  - Guide:\n      @guides@\n  - Reference: @groups(*)@\n",
+        )
+        val guides = listOf(DocFile("en/guides/start.md", "# Start"), DocFile("es/guides/start.md", "# Inicio"))
+        val config = SiteConfigTemplate.render(app, template, outputDir, guides)
+        val nav = ObjectMapper(YAMLFactory()).readTree(config)["nav"]
+        assertEquals(listOf("guides/start.md"), nav.at("/0/Guide").map { it.asText() })
+        assertEquals("file/create.md", nav.at("/1/Reference/0/file/1/create").asText())
+    }
+
+    @Test
     fun test_site_generation_writes_one_config_outside_the_localized_content_tree() {
         val written = DocGenerateCommand(app).runForSite(Path.of("docs/website/mkdocs.yml.in"), outputDir)
 

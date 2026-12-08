@@ -61,6 +61,22 @@ class DocGenerateCommand(private val app: CliApp) {
     ): List<Path> =
         generate(DocFormat.MARKDOWN, ALL, outputDir, ResourceProseProvider(), strict, includeHidden, template)
 
+    fun check(sourceDir: Path, lang: String = ALL): ValidationReport {
+        require(lang == ALL || lang in SUPPORTED_LANGUAGES) { "Unsupported documentation language: $lang" }
+        require(Files.isDirectory(sourceDir)) { "Missing documentation source directory: $sourceDir" }
+        val provider = ResourceProseProvider(sourceDir)
+        val languages = resolveLanguages(DocFormat.MARKDOWN, lang)
+        val generator = MarkdownDocGenerator(provider)
+        val guides = provider.guideFiles(languages)
+        val files = languages.flatMap { generator.generate(app, it) } + guides
+        val missingGuides = languages.flatMap { locale ->
+            provider.guides.map { "$locale/$it" }.filter { path -> guides.none { it.relativePath == path } }
+        }
+        return DocValidator.validate(files, crossPageAnchors = true) +
+            ValidationReport(errors = collectProblems(languages, provider, false, exact = true)) +
+            ValidationReport(errors = missingGuides.map { "missing guide: docs/$it" })
+    }
+
     private fun generate(
         format: DocFormat,
         lang: String,
@@ -83,10 +99,12 @@ class DocGenerateCommand(private val app: CliApp) {
             .toMutableList()
 
         if (generator is MarkdownDocGenerator) {
+            val guides = (provider as? ResourceProseProvider)?.guideFiles(languages).orEmpty()
+            files += guides
             files += if (template == null) {
                 generator.mkdocsYaml(app, languages)
             } else {
-                DocFile("mkdocs.yml", SiteConfigTemplate.render(app, template, outputDir))
+                DocFile("mkdocs.yml", SiteConfigTemplate.render(app, template, outputDir, guides))
             }
         }
 
@@ -125,21 +143,24 @@ class DocGenerateCommand(private val app: CliApp) {
         languages: List<String>,
         provider: ProseProvider,
         includeHidden: Boolean,
+        exact: Boolean = false,
     ): List<String> {
         val problems = mutableListOf<String>()
-        val validTargets = app.groups.visible(includeHidden).flatMap { group ->
-            group.commands.map { "${app.name}-${group.name}-${it.name}" }
-        }.toSet()
+        val references = CommandReferences(app, includeHidden)
 
         languages.forEach { lang ->
             app.groups.visible(includeHidden).forEach { group ->
                 group.commands.filter { includeHidden || !it.hidden }.forEach { command ->
                     if (!provider.exists(group.name, command.name, lang)) {
                         problems += "missing prose: docs/$lang/${group.name}/${command.name}.md"
+                    } else if (exact && provider is ResourceProseProvider &&
+                        !provider.hasExactProse(lang, group.name, command)
+                    ) {
+                        problems += "invalid prose: docs/$lang/${group.name}/${command.name}.md"
                     }
                     provider.resolve(group.name, command, lang).seeAlso
-                        .filter { it.isNotBlank() && it !in validTargets }
-                        .forEach { problems += "broken see_also '$it' in ${group.name}/${command.name} ($lang)" }
+                        .filter { it.isNotBlank() && references.link(group.name, it) == null }
+                        .forEach { problems += "broken see_also '$it' in docs/$lang/${group.name}/${command.name}.md" }
                 }
             }
         }

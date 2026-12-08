@@ -16,6 +16,7 @@ import io.github.laretframework.core.CommandHistory
 import io.github.laretframework.core.CommandPipeline
 import io.github.laretframework.core.CommandRunner
 import io.github.laretframework.core.Localization
+import io.github.laretframework.core.MiddlewareRegistry
 import io.github.laretframework.core.ParallelDispatcher
 import io.github.laretframework.core.ParallelTask
 import io.github.laretframework.core.UndoManager
@@ -460,6 +461,23 @@ fun buildLaretApp(): CliApp = cli(
     }
 
     group(name = "doc", description = "Documentation generation") {
+        command(name = "check", description = "Check documentation sources without writing files") {
+            impact(ImpactCategory.READ_ONLY)
+            option("l", "lang", "Language: en, es, or all", "all", true)
+            option("s", "source-dir", "Authored documentation directory", "src/main/resources/docs", true)
+            action { ctx ->
+                val generator = DocGenerateCommand(ctx.app ?: return@action)
+                try {
+                    val report = generator.check(File(ctx.option("source-dir")).toPath(), ctx.option("lang"))
+                    report.errors.forEach(System.err::println)
+                    if (report.hasErrors) ctx.exit(1) else println("Documentation check passed.")
+                } catch (e: IllegalArgumentException) {
+                    System.err.println(e.message)
+                    ctx.exit(1)
+                }
+            }
+        }
+
         command(name = "generate", description = "Generate command docs (Markdown or man pages)") {
             option(
                 "f",
@@ -1770,6 +1788,18 @@ fun main(args: Array<String>) {
     val resolvedArgs = when {
         strippedArgs.size == 1 && strippedArgs[0] == "!!" -> arrayOf("history", "replay")
         else -> CommandHistory.resolveAliasInvocation(strippedArgs) { name -> app.groups.any { it.matches(name) } }
+    }
+
+    val checkArgs = resolvedArgs.filterNot { it == "--fix" }
+    val checkOptions = when {
+        checkArgs.take(2) == listOf("doc", "check") -> checkArgs.drop(2)
+        checkArgs.firstOrNull() == "doc:check" -> checkArgs.drop(1)
+        else -> null
+    }
+    if (checkOptions != null) {
+        // A source check must not run updater cleanup, persist metrics, or record command history.
+        val metadata = app.copy(middlewares = MiddlewareRegistry.EMPTY)
+        exitProcess(CommandRunner.execute(metadata, (listOf("doc", "check") + checkOptions).toTypedArray()))
     }
 
     if (resolvedArgs.size >= 2 && resolvedArgs[0] == "pipe" && resolvedArgs[1] == "run") {

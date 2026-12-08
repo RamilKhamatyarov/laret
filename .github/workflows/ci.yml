@@ -250,14 +250,13 @@ jobs:
       - name: Install the application distribution
         run: ./gradlew installDist
 
-      # Advisory for now: most commands still lack prose .md files, so strict mode
-      # reports many "missing prose" findings. Kept non-blocking until prose
-      # coverage is complete — to enforce, delete the `continue-on-error` line.
-      - name: Validate documentation (strict, advisory)
+      - name: Verify authoring commands on a temporary copy
+        run: python docs/website/check_authoring.py build/install/laret/bin/laret
+
+      # Advisory until the reviewed bilingual command sources land in phase 4.
+      - name: Check documentation sources (advisory)
         continue-on-error: true
-        run: |
-          build/install/laret/bin/laret \
-            doc generate --format md --lang all --output-dir site/docs --strict
+        run: build/install/laret/bin/laret doc check
 
   integration-completions:
     name: Integration - Shell Completions

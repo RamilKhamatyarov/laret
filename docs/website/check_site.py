@@ -98,6 +98,13 @@ def verify(site):
         assert BASE + path in home_links, f"Missing README destination: {path}"
         published_path(site, BASE + path)
     assert REPO + "/blob/main/LICENSE" in home_links
+    for locale in ("", "es/"):
+        url = BASE + locale + "file/create/"
+        html = published_path(site, url).read_text(encoding="utf-8")
+        for related in ("read", "delete"):
+            expected = f'href="../{related}/">laret-file-{related}</a>'
+            assert expected in html, f"Missing related command link: {url} -> {related}"
+            published_path(site, urljoin(url, f"../{related}/"))
     report = PageLinks()
     report.feed((site / "benchmarks/index.html").read_text(encoding="utf-8"))
     assert report.table_count > 0 and report.links["edit"] == [EDIT + "docs/benchmarks.md"]

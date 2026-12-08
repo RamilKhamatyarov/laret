@@ -1,6 +1,7 @@
 package io.github.laretframework.doc.generators
 
 import io.github.laretframework.core.CliApp
+import io.github.laretframework.doc.CommandReferences
 import io.github.laretframework.doc.DocFile
 import io.github.laretframework.doc.DocFormat
 import io.github.laretframework.doc.DocGenerator
@@ -33,13 +34,14 @@ class MarkdownDocGenerator(private val prose: ProseProvider = ResourceProseProvi
     override val format: DocFormat = DocFormat.MARKDOWN
 
     override fun generate(app: CliApp, lang: String, includeHidden: Boolean): List<DocFile> = buildList {
+        val references = CommandReferences(app, includeHidden)
         app.groups.visible(includeHidden).forEach { group ->
             documentedCommands(group, includeHidden).forEach { command ->
                 val resolved = prose.resolve(group.name, command, lang)
                 add(
                     DocFile(
                         relativePath = "$lang/${group.name}/${command.name}.md",
-                        content = render(app, group.name, command, resolved),
+                        content = render(app, group.name, command, resolved, references),
                     ),
                 )
             }
@@ -77,7 +79,13 @@ class MarkdownDocGenerator(private val prose: ProseProvider = ResourceProseProvi
     private fun documentedCommands(group: CommandGroup, includeHidden: Boolean): List<Command> =
         group.commands.filter { includeHidden || !it.hidden }
 
-    private fun render(app: CliApp, groupName: String, command: Command, p: Prose): String = buildString {
+    private fun render(
+        app: CliApp,
+        groupName: String,
+        command: Command,
+        p: Prose,
+        references: CommandReferences,
+    ): String = buildString {
         appendLine("# ${p.title}")
         appendLine()
         if (command.hidden) {
@@ -137,10 +145,11 @@ class MarkdownDocGenerator(private val prose: ProseProvider = ResourceProseProvi
             appendLine()
         }
 
-        if (p.seeAlso.isNotEmpty()) {
+        val links = p.seeAlso.mapNotNull { id -> references.link(groupName, id)?.let { "- [$id]($it)" } }
+        if (links.isNotEmpty()) {
             appendLine("## See Also")
             appendLine()
-            p.seeAlso.forEach { appendLine("- $it") }
+            links.forEach { appendLine(it) }
             appendLine()
         }
     }.trimEnd() + "\n"
