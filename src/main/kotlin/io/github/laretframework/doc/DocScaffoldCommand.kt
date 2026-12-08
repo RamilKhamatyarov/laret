@@ -1,5 +1,7 @@
 package io.github.laretframework.doc
 
+import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import io.github.laretframework.core.CliApp
 import io.github.laretframework.model.Command
 import io.github.laretframework.model.fs.LaretFileSystem
@@ -52,11 +54,17 @@ class DocScaffoldCommand(private val app: CliApp, private val fs: LaretFileSyste
      */
     fun skeletonFor(command: Command, usage: String = ""): String = buildString {
         appendLine("---")
-        appendLine("title: ${command.name}")
-        appendLine("summary: ${command.description}")
-        appendLine("synopsis: $usage")
-        appendLine("examples: []")
-        appendLine("see_also: []")
+        append(
+            yaml.writeValueAsString(
+                mapOf(
+                    "title" to command.name,
+                    "summary" to command.description,
+                    "synopsis" to usage,
+                    "examples" to emptyList<String>(),
+                    "see_also" to emptyList<String>(),
+                ),
+            ),
+        )
         appendLine("---")
         appendLine()
         appendLine("<!-- TODO: Write detailed explanation and examples for `${command.name}`. -->")
@@ -70,5 +78,12 @@ class DocScaffoldCommand(private val app: CliApp, private val fs: LaretFileSyste
         return listOf(app.name, groupName, command.name, args)
             .filter { it.isNotBlank() }
             .joinToString(" ")
+    }
+
+    private companion object {
+        val yaml: YAMLMapper = YAMLMapper.builder()
+            .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
+            .enable(YAMLGenerator.Feature.MINIMIZE_QUOTES)
+            .build()
     }
 }

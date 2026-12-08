@@ -99,7 +99,7 @@ def on_page_context(context, page, config, nav):
     elif (ROOT / "src/main/resources/docs" / source).is_file():
         target = Path("src/main/resources/docs") / source
     elif source.parent.name == "middleware":
-        target = PACKAGE / "core/MiddlewareListCommand.kt"
+        target = PACKAGE / "dsl/CliBuilder.kt"
     elif source.as_posix().endswith("/mcp/serve.md"):
         target = PACKAGE / "completion/McpServeCommand.kt"
     else:

@@ -1,6 +1,7 @@
 package io.github.laretframework.doc
 
 import io.github.laretframework.core.CliApp
+import io.github.laretframework.doc.prose.ResourceProseProvider
 import io.github.laretframework.model.Argument
 import io.github.laretframework.model.Command
 import io.github.laretframework.model.CommandGroup
@@ -53,6 +54,19 @@ class DocScaffoldCommandTest {
         DocScaffoldCommand(app).run("en", outputDir)
 
         assertTrue(!Files.exists(outputDir.resolve("en/file/secret.md")))
+    }
+
+    @Test
+    fun test_scaffold_preserves_yaml_punctuation_in_command_descriptions() {
+        val description = "Choose a format: plain or JSON # default"
+        val page = outputDir.resolve("en/file/create.md")
+        val command = Command(name = "create", description = description)
+        Files.createDirectories(page.parent)
+        Files.writeString(page, DocScaffoldCommand(app).skeletonFor(command))
+
+        val provider = ResourceProseProvider(outputDir)
+        assertTrue(provider.hasExactProse("en", "file", command))
+        assertEquals(description, provider.resolve("file", command, "en").summary)
     }
 
     @Test

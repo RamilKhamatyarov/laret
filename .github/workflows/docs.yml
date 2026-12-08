@@ -51,6 +51,14 @@ jobs:
       - name: Build fat JAR
         run: ./gradlew shadowJar
 
+      - name: Verify authoring commands on a temporary copy
+        run: python3 docs/website/check_authoring.py java --enable-native-access=ALL-UNNAMED -jar build/libs/laret-fat.jar
+
+      # Advisory until the reviewed bilingual command sources land in phase 4.
+      - name: Check documentation sources (advisory)
+        continue-on-error: true
+        run: java --enable-native-access=ALL-UNNAMED -jar build/libs/laret-fat.jar doc check
+
       # Non-strict on deploy: render whatever prose exists, falling back to the
       # DSL description for commands without a .md file.
       - name: Generate Markdown docs

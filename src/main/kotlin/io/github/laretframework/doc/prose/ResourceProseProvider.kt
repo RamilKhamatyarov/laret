@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import io.github.laretframework.core.CliApp
+import io.github.laretframework.doc.DocFile
 import io.github.laretframework.model.Command
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.logging.Logger
 import kotlin.streams.asSequence
@@ -40,8 +42,12 @@ import kotlin.streams.asSequence
  *
  * Reuses the existing `jackson-dataformat-yaml` dependency; no new deps.
  */
-class ResourceProseProvider(private val classLoader: ClassLoader = ResourceProseProvider::class.java.classLoader) :
+class ResourceProseProvider private constructor(private val classLoader: ClassLoader, private val sourceDir: Path?) :
     ProseProvider {
+
+    constructor(classLoader: ClassLoader = ResourceProseProvider::class.java.classLoader) : this(classLoader, null)
+
+    internal constructor(sourceDir: Path) : this(ResourceProseProvider::class.java.classLoader, sourceDir)
 
     private val log = Logger.getLogger(ResourceProseProvider::class.java.name)
 
@@ -57,7 +63,22 @@ class ResourceProseProvider(private val classLoader: ClassLoader = ResourceProse
     }
 
     override fun exists(groupName: String, command: String, lang: String): Boolean =
-        classLoader.getResource("docs/$lang/$groupName/$command.md") != null
+        sourceDir?.let { Files.isRegularFile(it.resolve("$lang/$groupName/$command.md")) }
+            ?: (classLoader.getResource("docs/$lang/$groupName/$command.md") != null)
+
+    internal fun hasExactProse(lang: String, group: String, command: Command): Boolean =
+        tryLoad(lang, group, command) != null
+
+    internal val guides: List<String> by lazy {
+        readResource("docs/guides.list").orEmpty().lineSequence().map(String::trim)
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .onEach { require(GUIDE_PATH.matches(it)) { "Invalid guide path '$it' in docs/guides.list" } }
+            .distinct().toList()
+    }
+
+    internal fun guideFiles(languages: List<String>): List<DocFile> = languages.flatMap { lang ->
+        guides.mapNotNull { path -> readResource("docs/$lang/$path")?.let { DocFile("$lang/$path", it) } }
+    }
 
     /**
      * Finds authored `.md` files under `docs/{lang}` that no longer correspond
@@ -71,14 +92,17 @@ class ResourceProseProvider(private val classLoader: ClassLoader = ResourceProse
     fun findOrphans(app: CliApp, languages: List<String>): List<String> {
         val known = buildSet {
             app.groups.forEach { group -> group.commands.forEach { add("${group.name}/${it.name}") } }
+            guides.forEach { add(it.removeSuffix(".md")) }
         }
         return languages.flatMap { lang -> orphansForLang(lang, known) }
     }
 
     private fun orphansForLang(lang: String, known: Set<String>): List<String> {
-        val url = classLoader.getResource("docs/$lang") ?: return emptyList()
-        if (url.protocol != "file") return emptyList()
-        val root = Paths.get(url.toURI())
+        val root = sourceDir?.resolve(lang) ?: run {
+            val url = classLoader.getResource("docs/$lang") ?: return emptyList()
+            if (url.protocol != "file") return emptyList()
+            Paths.get(url.toURI())
+        }
         if (!Files.isDirectory(root)) return emptyList()
         return Files.walk(root).use { stream ->
             stream.asSequence()
@@ -104,8 +128,13 @@ class ResourceProseProvider(private val classLoader: ClassLoader = ResourceProse
         }
     }
 
-    private fun readResource(path: String): String? =
-        classLoader.getResourceAsStream(path)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+    private fun readResource(path: String): String? {
+        if (sourceDir != null) {
+            val file = sourceDir.resolve(path.removePrefix("docs/"))
+            return if (Files.isRegularFile(file)) Files.readString(file) else null
+        }
+        return classLoader.getResourceAsStream(path)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+    }
 
     private fun parse(content: String): Pair<Frontmatter, String> {
         val normalized = content.replace("\r\n", "\n")
@@ -174,5 +203,6 @@ class ResourceProseProvider(private val classLoader: ClassLoader = ResourceProse
     companion object {
         const val FALLBACK_LANG = "en"
         private const val FENCE = "---"
+        private val GUIDE_PATH = Regex("guides/[a-z0-9]+(?:-[a-z0-9]+)*\\.md")
     }
 }

@@ -77,6 +77,7 @@ nav:
   - Guide:
       - Home: index.md
       - Managed sidecar manifest: managed-sidecar-manifest.md
+      @guides@
   - Reference:
       - Files and data: @groups(file dir diff fmt echo upper)@
       - Workflows: @groups(pipe parallel watch history undo redo prompt)@

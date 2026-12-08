@@ -130,6 +130,21 @@ class MarkdownDocGeneratorTest {
     }
 
     @Test
+    fun test_related_links_stay_in_locale_and_exclude_hidden_targets() {
+        val peers = CommandGroup("file-tools", commands = listOf(Command("read-all"), Command("secret", hidden = true)))
+        val app = CliApp(name = "my-cli", groups = listOf(CommandGroup("file", commands = listOf(command)), peers))
+        val prose = richProse.copy(seeAlso = listOf("my-cli-file-tools-read-all#options", "my-cli-file-tools-secret"))
+        for (locale in listOf("en", "es")) {
+            val page = MarkdownDocGenerator(providerReturning(prose)).generate(app, locale)
+                .single { it.relativePath == "$locale/file/create.md" }
+            assertEquals(
+                "- [my-cli-file-tools-read-all#options](../file-tools/read-all.md#options)",
+                page.content.substringAfter("## See Also").trim(),
+            )
+        }
+    }
+
+    @Test
     fun test_mkdocs_yaml_covers_every_requested_language() {
         val nav = MarkdownDocGenerator(providerReturning(richProse)).mkdocsYaml(app, listOf("en", "es"))
 

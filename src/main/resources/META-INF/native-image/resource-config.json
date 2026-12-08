@@ -11,6 +11,9 @@
                 "pattern": "docs/.*\\.md$"
             },
             {
+                "pattern": "docs/guides\\.list"
+            },
+            {
                 "pattern": "templates/bash\\.tpl$"
             },
             {
