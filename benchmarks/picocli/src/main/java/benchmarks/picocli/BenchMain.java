@@ -14,7 +14,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
 import picocli.CommandLine;
@@ -55,9 +57,19 @@ public final class BenchMain {
         @Option(names = {"-j", "--jobs"}, description = "Concurrency limit; 0 dispatches all at once")
         int jobs = 0;
 
+        @Option(names = "--diagnostics", description = "Time dispatch and verify per-task execution")
+        boolean diagnostics;
+
         @Override
         public void run() {
+            FanoutProbe probe = diagnostics ? new FanoutProbe(tasks) : null;
+            long started = diagnostics ? System.nanoTime() : 0;
             long[] results = new long[tasks];
+            IntConsumer payload = index -> {
+                Thread.yield();
+                results[index] = index + 1L;
+            };
+            IntConsumer task = probe == null ? payload : index -> probe.execute(index, payload);
             ExecutorService executor = jobs <= 0
                     ? Executors.newVirtualThreadPerTaskExecutor()
                     : Executors.newFixedThreadPool(jobs);
@@ -65,10 +77,7 @@ public final class BenchMain {
                 List<Future<?>> pending = new ArrayList<>(tasks);
                 for (int i = 0; i < tasks; i++) {
                     final int index = i;
-                    pending.add(executor.submit(() -> {
-                        Thread.yield();
-                        results[index] = index + 1L;
-                    }));
+                    pending.add(executor.submit(() -> task.accept(index)));
                 }
                 for (Future<?> future : pending) {
                     future.get();
@@ -77,11 +86,37 @@ public final class BenchMain {
                 throw new IllegalStateException("fan-out failed", e);
             }
 
+            String extra = probe == null ? "" : probe.summary(System.nanoTime() - started);
             long sum = 0;
             for (long value : results) {
                 sum += value;
             }
-            System.out.printf("fanout tasks=%d jobs=%d completed=%d sum=%d%n", tasks, jobs, results.length, sum);
+            System.out.printf("fanout tasks=%d jobs=%d completed=%d sum=%d%s%n", tasks, jobs, results.length, sum, extra);
+        }
+    }
+
+    private static final class FanoutProbe {
+        private final AtomicIntegerArray visits;
+        private final AtomicInteger active = new AtomicInteger();
+        private final AtomicInteger peak = new AtomicInteger();
+
+        private FanoutProbe(int tasks) {
+            visits = new AtomicIntegerArray(tasks);
+        }
+
+        private void execute(int index, IntConsumer payload) {
+            visits.incrementAndGet(index);
+            peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+            try {
+                payload.accept(index);
+            } finally {
+                active.decrementAndGet();
+            }
+        }
+
+        private String summary(long elapsed) {
+            boolean exactlyOnce = IntStream.range(0, visits.length()).allMatch(index -> visits.get(index) == 1);
+            return " dispatch_ns=" + elapsed + " peak_active=" + peak.get() + " exactly_once=" + exactlyOnce;
         }
     }
 

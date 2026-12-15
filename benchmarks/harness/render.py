@@ -88,6 +88,14 @@ def table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out)
 
 
+def display(value) -> str:
+    if value is None or value == "":
+        return "unknown"
+    if isinstance(value, dict):
+        value = json.dumps(value, sort_keys=True)
+    return " ".join(str(value).splitlines()).replace("|", "\\|")
+
+
 def targets_present(measurements: list[dict]) -> list[str]:
     seen = {m["target"] for m in measurements}
     ordered = [t for t in TARGET_ORDER if t in seen]
@@ -96,8 +104,7 @@ def targets_present(measurements: list[dict]) -> list[str]:
 
 WALL_TARGET = 2.0
 RSS_TARGET = 5.0
-# Against picocli a difference smaller than this is noise, not a lead: the
-# larger of 0.05 ms (wall rows only) and 10% of the larger value.
+# Presentation tolerances only; these do not estimate benchmark variance.
 TIE_ABSOLUTE_MS = 0.05
 TIE_RELATIVE = 0.10
 
@@ -109,8 +116,18 @@ def versus(laret: float, other: float, kind: str) -> str:
     return "ahead" if laret < other else "**behind**"
 
 
+def fanout_case(measurement: dict) -> tuple:
+    params = measurement["parameters"]
+    return params.get("tasks"), params.get("jobs", 0), bool(params.get("dispatch_diagnostics"))
+
+
+def headline_case(measurement: dict) -> bool:
+    return measurement["scenario"] != "A-fanout" or fanout_case(measurement)[1:] == (0, False)
+
+
 def target_metrics(measurements: list[dict]) -> list[tuple[str, str, Callable[[str], Optional[float]]]]:
     """(label, kind, value-of-measurement-set) for every metric the ADR targets."""
+    measurements = [m for m in measurements if headline_case(m)]
     rows = []
     for tasks in sorted({m["parameters"].get("tasks") for m in measurements if m["scenario"] == "A-fanout"} - {None}):
         rows.append((f"A fan-out N={tasks:,} wall", "wall",
@@ -149,7 +166,7 @@ def render_targets(document: dict) -> list[str]:
         return out
     if any(m.get("samples") and not m.get("passed", False) for m in measurements):
         return out + ["Comparison incomplete: invalid samples were retained. No target verdicts are issued.", ""]
-    if any(m.get("parameters", {}).get("unresolved_variability") for m in measurements):
+    if any(m.get("parameters", {}).get("unresolved_variability") for m in measurements if headline_case(m)):
         return out + ["Comparison inconclusive: variability remained above the declared limit at the sampling cap. "
                       "Measurements are reported without target verdicts; correctness remains independent.", ""]
     rows = []
@@ -224,10 +241,9 @@ def render(document: dict) -> str:
     add("# Concurrency and Parallel Execution Benchmarks")
     add("")
     add(
-        "Laret measured against four other CLI stacks on the orchestration work a\n"
-        "framework does *after* start-up: fan-out scheduling, event coalescing, streaming\n"
-        "pipelines and cancellation under load. Cold-start numbers are a different\n"
-        "question and are not on this page."
+        "Application-stack comparisons of fan-out, event coalescing, streaming pipelines\n"
+        "and cancellation. Whole-process figures include startup and exit; standalone\n"
+        "startup and isolated framework overhead are not measured here."
     )
     add("")
     add(
@@ -277,6 +293,8 @@ def render(document: dict) -> str:
         ["Field", "Value"],
         [
             ["Laret commit", provenance.get("laret_commit") or NOT_MEASURED],
+            ["Measurement checkout dirty",
+             display((provenance.get("source_at_measurement") or {}).get("dirty"))],
             ["Date", provenance.get("date") or NOT_MEASURED],
             ["Host", provenance.get("host") or NOT_MEASURED],
             ["Kernel", provenance.get("kernel") or NOT_MEASURED],
@@ -289,6 +307,25 @@ def render(document: dict) -> str:
             ["GraalVM", provenance.get("graalvm") or NOT_MEASURED],
         ],
     ))
+    add("")
+    subjects = provenance.get("targets") or {}
+    if subjects:
+        add(table(["Measured target", "Artifact SHA-256", "Build revision", "Build dirty", "Build command",
+                   "Toolchain", "Runtime probe", "Available CPUs", "Max heap (bytes)", "Coroutine core-pool override"], [
+            [target, display(subject.get("sha256")), display(source.get("revision")), display(source.get("dirty")),
+             display(" ".join(build.get("build_command") or [])), display(build.get("toolchain")),
+             display(subject.get("runtime")), display(subject.get("available_processors")),
+             display(subject.get("max_heap_bytes")), display(subject.get("coroutine_core_pool_override"))]
+            for target, subject in subjects.items()
+            for build in [subject.get("build") or {}]
+            for source in [build.get("source_at_build") or {}]
+        ]))
+        add("")
+        add("The build command is the recorded invocation, not an expansion of all compiler settings. "
+            "The raw JSON includes launcher and build input fingerprints, and declared Native Image flags when available. "
+            "CPU availability does not establish a scheduler's worker count.")
+    else:
+        add("Binary hashes and matching build records were not captured in this artifact.")
     add("")
 
     add("## Targets")
@@ -338,11 +375,13 @@ def render(document: dict) -> str:
     add("## Rules")
     add("")
     add("- **No external I/O.** Payloads are CPU or memory bound.")
-    add("- **Pinned and isolated.** Every process is pinned with `taskset`; each scenario")
+    add("- **Pinned.** Measured processes inherit Linux CPU affinity; each scenario")
     add("  finishes and releases its memory before the next begins.")
-    add("- **Warmed up.** A discarded dry run precedes the timed runs.")
-    add("- **Linux only.** Pinning and peak RSS (`/proc/<pid>/status` `VmHWM`) are")
-    add("  Linux-specific, and numbers are not comparable across operating systems.")
+    add("- **Warm-up.** Discarded separate processes can prime system caches, not the measured JVM's JIT.")
+    add("- **Linux only.** Peak RSS is the target's `wait4` `ru_maxrss` high-water mark,")
+    add("  not a current reading or a sum of the separately sampled resident components.")
+    add("- **Display only.** A 'level' label uses a 10% relative tolerance and a 0.05 ms")
+    add("  absolute floor for time metrics. It is not evidence of statistical equivalence.")
     add("- **Native abstractions.** Where a framework has its own parallel dispatch or")
     add("  pipeline, that is what is measured.")
     add("")
@@ -351,25 +390,48 @@ def render(document: dict) -> str:
     add("")
     add(
         "Dispatch N independent sub-tasks concurrently, join them, aggregate the results.\n"
-        "Each task yields briefly and returns a token. This measures the tax the framework\n"
-        "adds on top of the language's own concurrency model."
+        "Each task yields briefly and returns a token. Each stack uses its own scheduler.\n"
+        "Cost per task amortizes whole-process time and does not isolate dispatcher cost."
     )
     add("")
-    task_counts = sorted({m["parameters"].get("tasks") for m in measurements if m["scenario"] == "A-fanout"} - {None})
-    for tasks in task_counts:
-        add(f"### N = {tasks:,}")
+    fanout = [m for m in measurements if m["scenario"] == "A-fanout" and fanout_case(m)[0] is not None]
+    cases = sorted({fanout_case(m) for m in fanout})
+    if any(diagnostics for _, _, diagnostics in cases):
+        add("Diagnostic rows time dispatch setup through all results, before summation and output. "
+            "They include verification counters and are not headline comparisons. "
+            "Peak active tasks counts in-flight task bodies, including across yields, not CPU threads.")
+        add("")
+    for tasks, jobs, diagnostics in cases:
+        title = f"### N = {tasks:,}"
+        if jobs:
+            title += f", jobs = {jobs}"
+        if diagnostics:
+            title += " (diagnostic)"
+        add(title)
         add("")
         rows = []
         for target in targets:
-            m = find(measurements, target, "A-fanout", tasks=tasks)
-            rows.append([
+            m = next((sample for sample in fanout if sample["target"] == target
+                      and fanout_case(sample) == (tasks, jobs, diagnostics)), None)
+            row = [
                 target,
                 ms(m["wall_clock_ms"]) if m else NOT_MEASURED,
                 us(m["overhead_us_per_unit"]) if m else NOT_MEASURED,
                 mib(m["peak_rss_kb"]) if m else NOT_MEASURED,
                 verdict(m, "sum") if m else NOT_MEASURED,
-            ])
-        add(table(["Target", "Wall clock", "Overhead per task", "Peak RSS", "Aggregate"], rows))
+            ]
+            if diagnostics:
+                region = m.get("dispatch_region_ms") if m else None
+                peak = m.get("peak_active_tasks") if m else None
+                row.extend([f"{region:.3f} ms" if region is not None else NOT_MEASURED,
+                            str(peak) if peak is not None else NOT_MEASURED,
+                            verdict(m, "exactly_once") if m else NOT_MEASURED,
+                            verdict(m, "concurrency_limit") if m else NOT_MEASURED])
+            rows.append(row)
+        header = ["Target", "Wall clock", "Amortized whole-process cost/task", "Peak RSS", "Aggregate"]
+        if diagnostics:
+            header += ["Dispatch region", "Peak active tasks (median)", "Exactly once", "Concurrency limit"]
+        add(table(header, rows))
         add("")
 
     add("## Scenario B - Event storm")
@@ -421,14 +483,15 @@ def render(document: dict) -> str:
             mib(m["peak_rss_kb"]) if m else NOT_MEASURED,
             verdict(m, "lines_correct") if m else NOT_MEASURED,
         ])
-    add(table(["Target", "Wall clock", "Overhead per line", "Peak RSS", "Lines correct"], rows))
+    add(table(["Target", "Wall clock", "Amortized whole-process cost/line", "Peak RSS", "Lines correct"], rows))
     add("")
 
     add("## Scenario D - Cancellation storm")
     add("")
     add(
         "A long-running command spawns background workers; a termination signal arrives\n"
-        "200 ms after start-up. The framework must propagate cancellation, run every\n"
+        "200 ms after readiness. Latency ends at the helper's wait4 observation of target exit,\n"
+        "not at the end of application cleanup. The framework must propagate cancellation, run every\n"
         "cleanup hook in reverse registration order, and exit with `128 + signal`."
     )
     add("")
@@ -458,7 +521,7 @@ def render(document: dict) -> str:
     add("```bash")
     add("# Linux only.")
     add("benchmarks/harness/build.sh")
-    add("python3 benchmarks/harness/harness.py --out results.json")
+    add("python3 benchmarks/harness/harness.py --out results.json --fanout-diagnostics")
     add("python3 benchmarks/harness/render.py results.json > docs/benchmarks.md")
     add("```")
     add("")
@@ -476,7 +539,7 @@ def render_fanout_chart(document: dict, svg_path: Path) -> str:
     rows = []
     for target in targets_present(measurements):
         matches = [m for m in measurements if m["target"] == target and m["scenario"] == "A-fanout"
-                   and m["parameters"].get("tasks") == 10000 and m["parameters"].get("jobs") == 0]
+                   and fanout_case(m) == (10000, 0, False)]
         if len(matches) != 1 or not matches[0]["passed"]:
             raise ValueError(f"{target}: expected one passing default-jobs, 10,000-task fan-out measurement")
         ms_value = matches[0]["wall_clock_ms"]

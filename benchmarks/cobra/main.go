@@ -33,12 +33,31 @@ func main() {
 // Scenario A: fan out N units of work, join them, aggregate.
 func fanoutCmd() *cobra.Command {
 	var tasks, jobs int
+	var diagnostics bool
 	cmd := &cobra.Command{
 		Use:   "fanout",
 		Short: "Dispatch N concurrent tasks and aggregate their results",
 		RunE: func(_ *cobra.Command, _ []string) error {
+			var probe *fanoutProbe
+			var started time.Time
+			if diagnostics {
+				probe = &fanoutProbe{visits: make([]atomic.Int32, tasks)}
+				started = time.Now()
+			}
 			results := make([]int64, tasks)
 			var wg sync.WaitGroup
+			task := func(index int) {
+				runtime.Gosched()
+				results[index] = int64(index) + 1
+			}
+			if probe != nil {
+				payload := task
+				task = func(index int) {
+					probe.enter(index)
+					defer probe.active.Add(-1)
+					payload(index)
+				}
+			}
 
 			if jobs <= 0 {
 				// One goroutine per task: the language's native fan-out.
@@ -46,8 +65,7 @@ func fanoutCmd() *cobra.Command {
 					wg.Add(1)
 					go func(index int) {
 						defer wg.Done()
-						runtime.Gosched()
-						results[index] = int64(index) + 1
+						task(index)
 					}(i)
 				}
 			} else {
@@ -63,25 +81,55 @@ func fanoutCmd() *cobra.Command {
 							if index >= tasks {
 								return
 							}
-							runtime.Gosched()
-							results[index] = int64(index) + 1
+							task(index)
 						}
 					}()
 				}
 			}
 			wg.Wait()
 
+			extra := ""
+			if probe != nil {
+				elapsed := time.Since(started).Nanoseconds()
+				extra = fmt.Sprintf(" dispatch_ns=%d peak_active=%d exactly_once=%t",
+					elapsed, probe.peak.Load(), probe.exactlyOnce())
+			}
 			var sum int64
 			for _, value := range results {
 				sum += value
 			}
-			fmt.Printf("fanout tasks=%d jobs=%d completed=%d sum=%d\n", tasks, jobs, len(results), sum)
+			fmt.Printf("fanout tasks=%d jobs=%d completed=%d sum=%d%s\n", tasks, jobs, len(results), sum, extra)
 			return nil
 		},
 	}
 	cmd.Flags().IntVarP(&tasks, "tasks", "t", 1000, "How many tasks to dispatch")
 	cmd.Flags().IntVarP(&jobs, "jobs", "j", 0, "Concurrency limit; 0 dispatches all at once")
+	cmd.Flags().BoolVar(&diagnostics, "diagnostics", false, "Time dispatch and verify per-task execution")
 	return cmd
+}
+
+type fanoutProbe struct {
+	visits       []atomic.Int32
+	active, peak atomic.Int32
+}
+
+func (p *fanoutProbe) enter(index int) {
+	p.visits[index].Add(1)
+	active := p.active.Add(1)
+	for peak := p.peak.Load(); active > peak; peak = p.peak.Load() {
+		if p.peak.CompareAndSwap(peak, active) {
+			break
+		}
+	}
+}
+
+func (p *fanoutProbe) exactlyOnce() bool {
+	for i := range p.visits {
+		if p.visits[i].Load() != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // Scenario B: flood a debouncer and coalesce to a single run.

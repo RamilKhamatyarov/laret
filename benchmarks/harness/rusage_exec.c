@@ -37,16 +37,22 @@ static int reap_descendants(void) {
     for (;;) {
         pid_t reaped = waitpid(-1, NULL, WNOHANG);
         if (reaped > 0) continue;
+        if (reaped < 0 && errno == EINTR) continue;
         if (reaped < 0) return errno == ECHILD ? 0 : -1;
 
         FILE *children = fopen("/proc/thread-self/children", "r");
         if (!children) return -1;
         int pid;
         int found = fscanf(children, "%d", &pid);
+        int read_error = ferror(children);
         fclose(children);
+        if (found == EOF && !read_error) continue;
         if (found != 1 || pid <= 0) return -1;
         if (kill(pid, SIGKILL) < 0 && errno != ESRCH) return -1;
-        if (waitpid(pid, NULL, 0) < 0) return -1;
+        do {
+            reaped = waitpid(pid, NULL, 0);
+        } while (reaped < 0 && errno == EINTR);
+        if (reaped < 0) return -1;
     }
 }
 
@@ -75,6 +81,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (child == 0) {
+        /* Python blocks the supervisor's stop signal before starting us. */
+        sigdelset(&previous, SIGUSR1);
         sigprocmask(SIG_SETMASK, &previous, NULL);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
@@ -88,6 +96,7 @@ int main(int argc, char **argv) {
     for (;;) {
         pid_t done = wait4(child, &status, WNOHANG, &usage);
         if (done == child) break;
+        if (done < 0 && errno == EINTR) continue;
         if (done < 0) {
             perror("wait4");
             return 2;
@@ -114,6 +123,10 @@ int main(int argc, char **argv) {
     /* Linux reports ru_maxrss in kilobytes. */
     fprintf(out, "exit=%d maxrss_kb=%ld elapsed_ns=%lld reaped_ns=%lld\n",
             code, usage.ru_maxrss, reaped_at - started, reaped_at);
-    fclose(out);
+    if (fclose(out) != 0) {
+        perror("cannot write benchmark result");
+        unlink(argv[1]);
+        return 2;
+    }
     return code;
 }

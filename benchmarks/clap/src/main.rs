@@ -4,6 +4,7 @@
 //! other target, so the harness invokes all five identically. See
 //! `.github/adr/concurrency-benchmark-suite.md`.
 
+use std::future::Future;
 use std::io::Write;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,9 @@ enum Scenario {
         /// Concurrency limit; 0 dispatches all at once
         #[arg(short, long, default_value_t = 0)]
         jobs: usize,
+        /// Time dispatch and verify per-task execution
+        #[arg(long)]
+        diagnostics: bool,
     },
     /// Fire an event storm and count the runs it coalesces into
     Storm {
@@ -74,7 +78,11 @@ enum Scenario {
 async fn main() {
     match Cli::parse().command {
         Top::Bench { scenario } => match scenario {
-            Scenario::Fanout { tasks, jobs } => fanout(tasks, jobs).await,
+            Scenario::Fanout {
+                tasks,
+                jobs,
+                diagnostics,
+            } => fanout(tasks, jobs, diagnostics).await,
             Scenario::Storm { events, window, debounce } => storm(events, window, debounce).await,
             Scenario::Pipeline { lines, pattern } => pipeline(lines, &pattern).await,
             Scenario::Cancel { workers, marker, seconds } => cancel(workers, &marker, seconds).await,
@@ -83,17 +91,82 @@ async fn main() {
 }
 
 /// Scenario A: fan out N units of work, join them, aggregate.
-async fn fanout(tasks: usize, jobs: usize) {
+async fn fanout(tasks: usize, jobs: usize, diagnostics: bool) {
+    let (results, extra) = if diagnostics {
+        let probe = Arc::new(FanoutProbe {
+            visits: (0..tasks).map(|_| AtomicUsize::new(0)).collect(),
+            active: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+        });
+        let started = Instant::now();
+        let task_probe = Arc::clone(&probe);
+        let results = dispatch_fanout(tasks, jobs, move |index| {
+            let probe = Arc::clone(&task_probe);
+            async move { probe.execute(index).await }
+        })
+        .await;
+        let elapsed = started.elapsed().as_nanos();
+        let exactly_once = probe
+            .visits
+            .iter()
+            .all(|count| count.load(Ordering::SeqCst) == 1);
+        let extra = format!(
+            " dispatch_ns={elapsed} peak_active={} exactly_once={exactly_once}",
+            probe.peak.load(Ordering::SeqCst)
+        );
+        (results, extra)
+    } else {
+        (
+            dispatch_fanout(tasks, jobs, fanout_task).await,
+            String::new(),
+        )
+    };
+    let sum: i64 = results.iter().sum();
+    println!(
+        "fanout tasks={} jobs={} completed={} sum={}{}",
+        tasks,
+        jobs,
+        results.len(),
+        sum,
+        extra
+    );
+}
+
+async fn fanout_task(index: usize) -> i64 {
+    tokio::task::yield_now().await;
+    index as i64 + 1
+}
+
+struct FanoutProbe {
+    visits: Vec<AtomicUsize>,
+    active: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+impl FanoutProbe {
+    async fn execute(&self, index: usize) -> i64 {
+        self.visits[index].fetch_add(1, Ordering::SeqCst);
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(active, Ordering::SeqCst);
+        let value = fanout_task(index).await;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        value
+    }
+}
+
+async fn dispatch_fanout<F, Task>(tasks: usize, jobs: usize, task: F) -> Vec<i64>
+where
+    F: Fn(usize) -> Task + Clone + Send + 'static,
+    Task: Future<Output = i64> + Send + 'static,
+{
     let mut results = vec![0i64; tasks];
 
     if jobs == 0 {
         // One task per unit: the runtime's native fan-out.
         let mut set = JoinSet::new();
         for index in 0..tasks {
-            set.spawn(async move {
-                tokio::task::yield_now().await;
-                (index, index as i64 + 1)
-            });
+            let pending = task(index);
+            set.spawn(async move { (index, pending.await) });
         }
         while let Some(joined) = set.join_next().await {
             let (index, value) = joined.expect("task panicked");
@@ -106,6 +179,7 @@ async fn fanout(tasks: usize, jobs: usize) {
         let mut set = JoinSet::new();
         for _ in 0..jobs {
             let cursor = Arc::clone(&cursor);
+            let task = task.clone();
             set.spawn(async move {
                 let mut produced = Vec::new();
                 loop {
@@ -113,8 +187,8 @@ async fn fanout(tasks: usize, jobs: usize) {
                     if index >= tasks {
                         return produced;
                     }
-                    tokio::task::yield_now().await;
-                    produced.push((index, index as i64 + 1));
+                    let pending = task(index);
+                    produced.push((index, pending.await));
                 }
             });
         }
@@ -125,8 +199,7 @@ async fn fanout(tasks: usize, jobs: usize) {
         }
     }
 
-    let sum: i64 = results.iter().sum();
-    println!("fanout tasks={} jobs={} completed={} sum={}", tasks, jobs, results.len(), sum);
+    results
 }
 
 /// Scenario B: flood a debouncer and coalesce to a single run.
