@@ -3351,6 +3351,7 @@ jobs:
           python3 benchmarks/harness/harness.py \
             --out /tmp/bench-results.json \
             --quick \
+            --fanout-diagnostics \
             --cpus 0-1
 
       - name: Every target ran and every deterministic check passed
@@ -3371,6 +3372,16 @@ jobs:
           scenarios = {m['scenario'] for m in measurements}
           for required in ('A-fanout', 'B-storm', 'C-pipeline', 'D-cancel-SIGTERM', 'D-cancel-SIGINT'):
             assert required in scenarios, f'{required} was not measured'
+
+          for target in expected_targets:
+            cases = [m for m in measurements if m['target'] == target and m['scenario'] == 'A-fanout']
+            assert {(m['parameters']['jobs'], m['parameters']['dispatch_diagnostics']) for m in cases} == {
+                (0, False), (0, True), (4, False), (4, True),
+            }, f'{target}: missing fan-out cases'
+            for case in cases:
+                if case['parameters']['dispatch_diagnostics']:
+                    assert case['checks'].get('exactly_once'), case
+                    assert case['checks'].get('concurrency_limit'), case
 
           failed = [m for m in measurements if not m['passed']]
           for m in failed:

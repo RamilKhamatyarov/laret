@@ -44,6 +44,7 @@ class BenchCommandsTest {
         assertThat(result["tasks"]).isEqualTo("1000")
         assertThat(result["completed"]).isEqualTo("1000")
         assertThat(result["sum"]).isEqualTo("500500")
+        assertThat(result).doesNotContainKeys("dispatch_ns", "peak_active", "exactly_once")
     }
 
     @Test
@@ -61,6 +62,28 @@ class BenchCommandsTest {
 
         assertThat(result["completed"]).isEqualTo("0")
         assertThat(result["sum"]).isEqualTo("0")
+    }
+
+    @Test
+    fun fanoutDiagnosticsVerifyEachTaskAndBoundItsPeak() {
+        for (jobs in listOf(0, 1, 4)) {
+            val result = summary(
+                run("bench", "fanout", "--tasks", "40", "--jobs", jobs.toString(), "--diagnostics"),
+                "fanout",
+            )
+            assertThat(result["sum"]).isEqualTo("820")
+            assertThat(result["exactly_once"]).isEqualTo("true")
+            assertThat(result.getValue("peak_active").toInt()).isBetween(1, if (jobs == 0) 40 else jobs)
+            assertThat(result.getValue("dispatch_ns").toLong()).isNotNegative()
+        }
+    }
+
+    @Test
+    fun diagnosticFanoutOfZeroTasksReportsZeroPeak() {
+        val result = summary(run("bench", "fanout", "--tasks", "0", "--diagnostics"), "fanout")
+
+        assertThat(result["peak_active"]).isEqualTo("0")
+        assertThat(result["exactly_once"]).isEqualTo("true")
     }
 
     @Test
@@ -93,6 +116,8 @@ class BenchCommandsTest {
         assertThat(result["vm"]).isNotBlank()
         assertThat(result["java"]).isEqualTo(System.getProperty("java.version"))
         assertThat(result["vm"]).doesNotContain(" ")
+        assertThat(result["processors"]).isEqualTo(Runtime.getRuntime().availableProcessors().toString())
+        assertThat(result["max_heap_bytes"]).isEqualTo(Runtime.getRuntime().maxMemory().toString())
     }
 
     @Test

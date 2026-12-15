@@ -194,6 +194,19 @@ graalvmNative {
 }
 
 tasks {
+    register("recordBenchNativeBuildArgs") {
+        val args = graalvmNative.binaries.named("bench").flatMap { it.buildArgs }
+        val report = layout.buildDirectory.file("reports/benchmarks/native-build-args.txt")
+        inputs.property("nativeBuildArgs", args)
+        outputs.file(report)
+        doLast {
+            report.get().asFile.apply {
+                parentFile.mkdirs()
+                writeText(args.get().joinToString("\n", postfix = "\n"))
+            }
+        }
+    }
+
     named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJar") {
         archiveClassifier.set("")
         archiveFileName.set("laret-fat.jar")

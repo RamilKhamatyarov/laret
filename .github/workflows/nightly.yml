@@ -142,7 +142,7 @@ jobs:
       - name: Run the full suite
         run: |
           set -euo pipefail
-          python3 benchmarks/harness/harness.py --out results.json --cpus 0-3
+          python3 benchmarks/harness/harness.py --out results.json --cpus 0-3 --fanout-diagnostics
 
       - name: Render the comparison table
         if: always()

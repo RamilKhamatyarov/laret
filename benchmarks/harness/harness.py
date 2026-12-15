@@ -40,6 +40,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Optional
 
+from build_provenance import capture, read_record, sha256, source_state
+
 # 2: timing and RSS from wait4, settle_ms in Scenario B, target_runtime in
 #    provenance. Version 1 results were quantised and are not comparable.
 SCHEMA_VERSION = 2
@@ -79,6 +81,8 @@ class Measurement:
     wall_clock_ms: Optional[float] = None
     overhead_us_per_unit: Optional[float] = None
     peak_rss_kb: Optional[int] = None
+    dispatch_region_ms: Optional[float] = None
+    peak_active_tasks: Optional[int] = None
     cancellation_latency_ms: Optional[float] = None
 
     cancellation_latency_samples_ms: list = field(default_factory=list)
@@ -126,6 +130,8 @@ def pin_to(cpus: set[int]):
     is the target from its first instruction rather than a taskset wrapper."""
     def pin() -> None:
         os.sched_setaffinity(0, cpus)
+        # A timeout can arrive before the helper sets up its signal wait.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
     return pin
 
 
@@ -148,12 +154,15 @@ def helper() -> Path:
 def read_result(path: Path) -> dict:
     """Parse the exit=..., maxrss_kb=..., elapsed_ns=... line rusage_exec writes."""
     fields = dict(pair.split("=", 1) for pair in path.read_text().split() if "=" in pair)
-    return {
+    result = {
         "code": int(fields["exit"]),
         "rss": int(fields["maxrss_kb"]),
         "elapsed_ms": int(fields["elapsed_ns"]) / 1_000_000.0,
         "reaped_ns": int(fields["reaped_ns"]),
     }
+    if not 0 <= result["code"] <= 255 or result["rss"] < 0 or result["elapsed_ms"] < 0 or result["reaped_ns"] <= 0:
+        raise ValueError("invalid helper metrics")
+    return result
 
 
 def kill_group(process) -> None:
@@ -163,7 +172,18 @@ def kill_group(process) -> None:
         pass
 
 
-def stop_helper(process) -> None:
+def helper_result(process, result_file: Path) -> dict:
+    try:
+        result = read_result(result_file)
+        if result["code"] != process.returncode:
+            raise ValueError("helper status does not match the recorded target status")
+        return result
+    except (OSError, ValueError, KeyError) as exc:
+        kill_group(process)
+        raise ValueError(f"invalid helper result; process-tree cleanup unconfirmed: {exc}") from exc
+
+
+def stop_helper(process, result_file: Path) -> None:
     # Keep the subreaper alive to collect the target and its descendants.
     process.send_signal(signal.SIGUSR1)
     try:
@@ -172,6 +192,10 @@ def stop_helper(process) -> None:
         kill_group(process)
         process.wait(timeout=REAP_TIMEOUT_SECONDS)
         raise RuntimeError("benchmark helper did not confirm process-tree cleanup")
+    try:
+        helper_result(process, result_file)
+    except ValueError as exc:
+        raise RuntimeError("benchmark helper did not confirm process-tree cleanup") from exc
 
 
 def wait_for_readiness(stream, timeout: float) -> tuple[str, threading.Thread]:
@@ -197,10 +221,20 @@ def wait_for_readiness(stream, timeout: float) -> tuple[str, threading.Thread]:
 def cleanup_order(tokens: list[str]) -> Optional[list[int]]:
     if any(not token.isascii() or not token.isdecimal() for token in tokens):
         return None
-    return [int(token) for token in tokens]
+    try:
+        return [int(token) for token in tokens]
+    except ValueError:
+        return None
 
 
-def run_once(argv: list[str], cpus: set[int], timeout: float = 300.0) -> tuple[int, str, str, float, int]:
+def read_cleanup_order(marker: Path) -> Optional[list[int]]:
+    try:
+        return cleanup_order(marker.read_text(encoding="utf-8").splitlines())
+    except (OSError, ValueError):
+        return None
+
+
+def run_once(argv: list[str], cpus: set[int], timeout: float = 300.0) -> tuple[int, str, str, float, Optional[int]]:
     """Run to completion and return exit code, stdout, stderr, elapsed ms and peak RSS KiB.
 
     Output goes to temporary files rather than pipes, so a chatty target can
@@ -217,19 +251,19 @@ def run_once(argv: list[str], cpus: set[int], timeout: float = 300.0) -> tuple[i
         try:
             process.wait(timeout)
         except subprocess.TimeoutExpired:
-            stop_helper(process)
+            stop_helper(process, result_file)
             out.seek(0)
             err.seek(0)
             return 124, out.read(), err.read() + "\ntarget timed out", float("nan"), None
         finally:
             if process.poll() is None:
-                stop_helper(process)
+                stop_helper(process, result_file)
         out.seek(0)
         err.seek(0)
         try:
-            result = read_result(result_file)
-        except (OSError, ValueError, KeyError) as exc:
-            return process.returncode, out.read(), err.read() + f"\ninvalid helper result: {exc}", float("nan"), None
+            result = helper_result(process, result_file)
+        except ValueError as exc:
+            return process.returncode or 1, out.read(), err.read() + f"\n{exc}", float("nan"), None
         return result["code"], out.read(), err.read(), result["elapsed_ms"], result["rss"]
 
 
@@ -243,17 +277,32 @@ def summary_fields(stdout: str, prefix: str) -> dict:
     return {}
 
 
-def scenario_fanout(target: Target, cpus: set[int], tasks: int) -> Measurement:
-    params = {"tasks": tasks, "jobs": 0}
-    argv = [*target.argv, "bench", "fanout", "--tasks", str(tasks), "--jobs", "0"]
+def scenario_fanout(target: Target, cpus: set[int], tasks: int, jobs: int = 0,
+                    diagnostics: bool = False) -> Measurement:
+    params = {"tasks": tasks, "jobs": jobs, "dispatch_diagnostics": diagnostics}
+    argv = [*target.argv, "bench", "fanout", "--tasks", str(tasks), "--jobs", str(jobs)]
+    if diagnostics:
+        argv.append("--diagnostics")
     code, stdout, stderr, elapsed, rss = run_once(argv, cpus)
     fields = summary_fields(stdout, "fanout")
 
     expected_sum = tasks * (tasks + 1) // 2
     checks = {
+        "workload": fields.get("tasks") == str(tasks) and fields.get("jobs") == str(jobs),
         "completed": fields.get("completed") == str(tasks),
         "sum": fields.get("sum") == str(expected_sum),
     }
+    dispatch_ms = peak = None
+    if diagnostics:
+        try:
+            dispatch_ms = int(fields["dispatch_ns"]) / 1_000_000
+            peak = int(fields["peak_active"])
+        except (KeyError, ValueError, OverflowError):
+            pass
+        checks["exactly_once"] = fields.get("exactly_once") == "true"
+        checks["concurrency_limit"] = peak is not None and min(1, tasks) <= peak <= min(tasks, jobs or tasks)
+    else:
+        checks["uninstrumented"] = not {"dispatch_ns", "peak_active", "exactly_once"}.intersection(fields)
     return Measurement(
         target=target.name,
         scenario="A-fanout",
@@ -261,11 +310,21 @@ def scenario_fanout(target: Target, cpus: set[int], tasks: int) -> Measurement:
         wall_clock_ms=elapsed,
         overhead_us_per_unit=(elapsed * 1000.0 / tasks) if tasks else None,
         peak_rss_kb=rss,
+        dispatch_region_ms=dispatch_ms,
+        peak_active_tasks=peak,
         exit_code=code,
         checks=checks,
         passed=code == 0 and all(checks.values()),
         error=stderr.strip()[-400:] or None if code != 0 else None,
     )
+
+
+def fanout_cases(task_counts: list[int], job_limits: list[int], include_diagnostics: bool):
+    for tasks in task_counts:
+        for jobs in (0, *(j for j in dict.fromkeys(job_limits) if 0 < j < tasks)):
+            yield tasks, jobs, False
+            if include_diagnostics:
+                yield tasks, jobs, True
 
 
 def scenario_storm(target: Target, cpus: set[int], events: int, window: int, debounce: int) -> Measurement:
@@ -346,7 +405,8 @@ def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Si
             [str(helper()), str(result_file), *argv],
             stdout=subprocess.PIPE,
             stderr=err,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             preexec_fn=pin_to(cpus),
             # SIGINT is ignored by a backgrounded child of a non-interactive
             # shell, so the target gets its own process group and the signal
@@ -354,9 +414,9 @@ def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Si
             start_new_session=True,
         )
 
-        ready_line, drainer = wait_for_readiness(process.stdout, READY_TIMEOUT_SECONDS)
-
+        drainer = None
         try:
+            ready_line, drainer = wait_for_readiness(process.stdout, READY_TIMEOUT_SECONDS)
             ready = summary_fields(ready_line, "cancel")
             if ready.get("ready") != "true" or ready.get("workers") != str(workers):
                 raise ValueError("target never reported valid readiness")
@@ -368,22 +428,24 @@ def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Si
             signalled_at = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
             os.killpg(process.pid, sig)
             process.wait(timeout=SHUTDOWN_GRACE_SECONDS)
-            result = read_result(result_file)
+            result = helper_result(process, result_file)
             latency_ms = (result["reaped_ns"] - signalled_at) / 1_000_000
         except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
             return Measurement(target.name, f"D-cancel-{sig.name}", params, passed=False, error=str(exc))
         finally:
             if process.poll() is None:
-                stop_helper(process)
-            drainer.join(REAP_TIMEOUT_SECONDS)
-            if drainer.is_alive():
-                raise RuntimeError("benchmark stdout still open after process-tree cleanup")
+                stop_helper(process, result_file)
+            elif not result_file.exists():
+                kill_group(process)
+            if drainer is not None:
+                drainer.join(REAP_TIMEOUT_SECONDS)
+                if drainer.is_alive():
+                    raise RuntimeError("benchmark stdout still open after process-tree cleanup")
             process.stdout.close()
         err.seek(0)
         stderr = err.read()
 
-    recorded = marker.read_text().split() if marker.exists() else []
-    order = cleanup_order(recorded)
+    order = read_cleanup_order(marker)
     checks = {
         "exit_code": result["code"] == expected_code,
         "all_cleanups_ran": order is not None and len(order) == workers,
@@ -443,7 +505,7 @@ def transparent_hugepage_mode() -> Optional[str]:
 METRICS = (
     "wall_clock_ms", "overhead_us_per_unit", "peak_rss_kb",
     "cancellation_latency_ms", "settle_ms", "rss_anon_kb", "rss_file_kb",
-    "anon_huge_pages_kb",
+    "anon_huge_pages_kb", "dispatch_region_ms", "peak_active_tasks",
 )
 
 
@@ -463,6 +525,9 @@ def sample_record(run: Measurement) -> dict:
     units = run.parameters.get("tasks", run.parameters.get("lines", 0))
     if run.scenario in ("A-fanout", "C-pipeline") and units:
         required.add("overhead_us_per_unit")
+    if run.scenario == "A-fanout" and run.parameters.get("dispatch_diagnostics"):
+        required.update(("dispatch_region_ms", "peak_active_tasks"))
+        record["dispatch_measurement_boundary"] = "target monotonic clock, dispatch setup through all results"
     reasons = []
     for name in (*METRICS, "exit_code"):
         value = record[name]
@@ -519,6 +584,8 @@ def combine(runs: list[Measurement]) -> Measurement:
         wall_clock_ms=median("wall_clock_ms"),
         overhead_us_per_unit=median("overhead_us_per_unit"),
         peak_rss_kb=median("peak_rss_kb"),
+        dispatch_region_ms=median("dispatch_region_ms"),
+        peak_active_tasks=median("peak_active_tasks"),
         cancellation_latency_ms=median("cancellation_latency_ms"),
         cancellation_latency_samples_ms=[
             r["cancellation_latency_ms"] for r in valid if r["cancellation_latency_ms"] is not None
@@ -539,7 +606,7 @@ def combine(runs: list[Measurement]) -> Measurement:
     )
 
 
-def target_runtime(target: Target) -> Optional[str]:
+def target_runtime(target: Target, cpus: set[int]) -> dict:
     """What a Laret target actually runs on, as reported by the binary itself.
 
     A native image reports the GraalVM that built it through
@@ -547,25 +614,44 @@ def target_runtime(target: Target) -> Optional[str]:
     binary was built in another job.
     """
     if not target.name.startswith("Laret"):
-        return None
+        return {}
     try:
-        done = subprocess.run([*target.argv, "bench", "runtime"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    fields = summary_fields(done.stdout, "runtime")
-    return fields.get("vendor_version", "").replace("_", " ") or fields.get("vm")
+        code, stdout, _, _, _ = run_once([*target.argv, "bench", "runtime"], cpus, timeout=60)
+    except OSError:
+        return {}
+    return summary_fields(stdout, "runtime") if code == 0 else {}
+
+
+def target_provenance(target: Target, cpus: set[int]) -> dict:
+    executable = shutil.which(target.argv[0])
+    artifact = Path(target.argv[target.argv.index("-jar") + 1] if "-jar" in target.argv
+                    else executable or target.argv[0])
+    digest = sha256(artifact)
+    runtime = target_runtime(target, cpus)
+    return {
+        "argv": target.argv,
+        "artifact": str(artifact),
+        "sha256": digest,
+        "launcher_sha256": sha256(executable) if executable is not None else None,
+        "build": read_record(artifact, digest),
+        "runtime": runtime or None,
+        "available_processors": int(runtime["processors"]) if runtime.get("processors", "").isdecimal() else None,
+        "max_heap_bytes": int(runtime["max_heap_bytes"]) if runtime.get("max_heap_bytes", "").isdecimal() else None,
+        "coroutine_core_pool_override": runtime.get("coroutine_core_pool_override"),
+    }
 
 
 def provenance(cpus: str, targets: list[Target]) -> dict:
-    def capture(*argv: str) -> Optional[str]:
-        try:
-            return subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[0]
-        except (OSError, subprocess.SubprocessError, IndexError):
-            return None
-
+    source = source_state(REPO)
+    subjects = {t.name: target_provenance(t, parse_cpus(cpus)) for t in targets}
+    runtime = {}
+    for name, subject in subjects.items():
+        if name.startswith("Laret"):
+            fields = subject["runtime"] or {}
+            runtime[name] = fields.get("vendor_version", "").replace("_", " ") or fields.get("vm")
     return {
-        # A dirty tree is flagged: the numbers then describe uncommitted code.
-        "laret_commit": capture("git", "-C", str(REPO), "describe", "--always", "--dirty", "--abbrev=40"),
+        "laret_commit": source["revision"],
+        "source_at_measurement": source,
         "date": time.strftime("%Y-%m-%d %H:%M:%S %z"),
         "host": platform.node(),
         "kernel": platform.release(),
@@ -576,11 +662,10 @@ def provenance(cpus: str, targets: list[Target]) -> dict:
         # switched away from whatever `go` is on the PATH.
         "go": capture("go", "version", str(BENCHMARKS / "cobra" / "bench-cobra")) or capture("go", "version"),
         "rust": capture("cargo", "--version"),
-        "jdk": capture("bash", "-c", "java -version 2>&1"),
-        "graalvm": next(
-            (target_runtime(t) for t in targets if t.name == "Laret native"), None
-        ) or capture("bash", "-c", "${GRAALVM_HOME:-/nonexistent}/bin/native-image --version 2>/dev/null"),
-        "target_runtime": {t.name: target_runtime(t) for t in targets if t.name.startswith("Laret")},
+        "jdk": (capture("java", "-version", merge_stderr=True) or "").partition("\n")[0] or None,
+        "graalvm": runtime.get("Laret native"),
+        "target_runtime": runtime,
+        "targets": subjects,
     }
 
 
@@ -619,6 +704,8 @@ def noisy_samples(runs: list[Measurement], relative_range: float = 0.2) -> bool:
     if not combined.passed:
         return False
     for name, observed in combined.metric_ranges.items():
+        if name == "peak_active_tasks":
+            continue
         middle = getattr(combined, name)
         if middle > 0 and (observed["max"] - observed["min"]) / middle > relative_range:
             return True
@@ -648,6 +735,10 @@ def main() -> int:
     parser.add_argument("--out", default="results.json", help="where to write results")
     parser.add_argument("--cpus", default="0-3", help="CPU list, e.g. 0-3 or 0,2, to pin every target to")
     parser.add_argument("--tasks", type=int, nargs="+", default=[1000, 10000], help="Scenario A task counts")
+    parser.add_argument("--fanout-jobs", type=int, nargs="+", default=[4],
+                        help="additional positive concurrency limits, used when smaller than the task count")
+    parser.add_argument("--fanout-diagnostics", action="store_true",
+                        help="add separate instrumented fan-out samples to check task execution and time dispatch")
     parser.add_argument("--events", type=int, default=10000, help="Scenario B event count")
     parser.add_argument("--window", type=int, default=50, help="Scenario B storm window in ms")
     parser.add_argument("--debounce", type=int, default=150, help="Scenario B debounce in ms")
@@ -682,6 +773,8 @@ def main() -> int:
         sys.exit("--repeat-cancel must be at least 1")
     if args.max_sample_batches < 1:
         sys.exit("--max-sample-batches must be at least 1")
+    if any(jobs <= 0 for jobs in args.fanout_jobs):
+        sys.exit("--fanout-jobs requires positive limits; jobs=0 always runs separately")
     if args.no_warmup and not args.quick:
         sys.exit("--no-warmup is permitted only for correctness smoke runs (--quick)")
 
@@ -718,8 +811,9 @@ def main() -> int:
     # together in time and spreads every target across every position. Each
     # run is still its own process, so no scenario's memory leaks into another.
     scenarios: list[tuple[str, Callable[[Target], Measurement]]] = []
-    for tasks in args.tasks:
-        scenarios.append((f"A{tasks}", lambda t, n=tasks: scenario_fanout(t, cpus, n)))
+    for tasks, jobs, diagnostics in fanout_cases(args.tasks, args.fanout_jobs, args.fanout_diagnostics):
+        label = f"A{tasks}-jobs{jobs}" + ("-diagnostic" if diagnostics else "")
+        scenarios.append((label, lambda t, n=tasks, j=jobs, d=diagnostics: scenario_fanout(t, cpus, n, j, d)))
     scenarios.append(("B", lambda t: scenario_storm(t, cpus, args.events, args.window, args.debounce)))
     scenarios.append(("C", lambda t: scenario_pipeline(t, cpus, args.lines, args.pattern)))
     for sig in (signal.SIGTERM, signal.SIGINT):

@@ -1,5 +1,6 @@
 # Build outputs of the benchmark targets.
 cobra/bench-cobra
+cobra/bench-cobra.build-provenance.json
 clap/target/
 picocli/build/
 picocli/.gradle/

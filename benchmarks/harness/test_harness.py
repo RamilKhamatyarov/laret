@@ -3,6 +3,9 @@
 import sys
 import json
 import io
+import os
+import signal
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch, Mock
@@ -12,11 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import harness  # noqa: E402
 import render  # noqa: E402
+from build_provenance import read_record, sha256, write_record  # noqa: E402
 
 
 def measurement(target, scenario, **fields):
     base = {
-        "target": target, "scenario": scenario, "parameters": {}, "wall_clock_ms": None,
+        "target": target, "scenario": scenario, "parameters": {}, "wall_clock_ms": None, "overhead_us_per_unit": None,
         "peak_rss_kb": None, "cancellation_latency_ms": None, "settle_ms": None,
         "exit_code": None, "checks": {}, "passed": True, "error": None,
     }
@@ -261,12 +265,205 @@ class LifecycleTest(unittest.TestCase):
         for token in ("oops", "-1", "1.0", "\u0661"):
             self.assertIsNone(harness.cleanup_order(["1", "0", token]))
 
+    def test_cleanup_marker_requires_readable_one_index_per_line(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            marker = Path(scratch) / "marker"
+            self.assertIsNone(harness.read_cleanup_order(marker))
+            for content in (b"\xff", b"2 1 0\n", b"2\n1\n\n0\n"):
+                marker.write_bytes(content)
+                self.assertIsNone(harness.read_cleanup_order(marker))
+            marker.write_bytes(b"2\n1\n0\n")
+            self.assertEqual(harness.read_cleanup_order(marker), [2, 1, 0])
+
+    def test_corrupt_helper_results_fail_and_trigger_fallback(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            result = Path(scratch) / "result"
+            process = Mock(returncode=0)
+            for record in ("", "exit=0 maxrss_kb=broken elapsed_ns=20 reaped_ns=40",
+                           "exit=1 maxrss_kb=100 elapsed_ns=20 reaped_ns=40"):
+                result.write_text(record)
+                with patch.object(harness, "kill_group") as kill:
+                    with self.assertRaisesRegex(ValueError, "cleanup unconfirmed"):
+                        harness.helper_result(process, result)
+                    kill.assert_called_once_with(process)
+
     def test_group_cleanup_handles_already_exited_process(self):
         process = Mock(pid=123)
         with patch.object(harness.os, "killpg", create=True, side_effect=ProcessLookupError) as kill, \
                 patch.object(harness.signal, "SIGKILL", 9, create=True):
             harness.kill_group(process)
         kill.assert_called_once_with(123, 9)
+
+
+class ProvenanceTest(unittest.TestCase):
+    def test_build_record_is_tied_to_the_exact_artifact_bytes(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "target.jar"
+            path.write_bytes(b"initial")
+            flags = path.with_suffix(".txt")
+            flags.write_text("--gc=serial\n-R:MaxNewSize=8m\n", encoding="utf-8")
+            with patch.dict(os.environ, {"BENCH_NATIVE_BUILD_ARGS": str(flags)}):
+                write_record(path, Path(scratch), sys.executable, ["./gradlew", "nativeBenchCompile"])
+            record = read_record(path, sha256(path))
+            self.assertEqual(record["build_command"], ["./gradlew", "nativeBenchCompile"])
+            self.assertEqual(record["declared_native_build_args"], ["--gc=serial", "-R:MaxNewSize=8m"])
+            self.assertIn("Python", record["toolchain"])
+            path.write_bytes(b"changed")
+            self.assertIsNone(read_record(path, sha256(path)))
+
+    def test_runtime_probe_fields_and_jar_hash_are_distinct_from_launcher(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            jar = Path(scratch) / "target.jar"
+            java = Path(scratch) / "java"
+            jar.write_bytes(b"jar")
+            java.write_bytes(b"launcher")
+            target = harness.Target("Laret JVM", ["java", "-jar", str(jar)])
+            with patch.object(harness.shutil, "which", return_value=str(java)), \
+                    patch.object(harness, "run_once", return_value=(
+                        0, "runtime vm=VM processors=4 max_heap_bytes=1024", "", 0, 0,
+                    )) as run:
+                details = harness.target_provenance(target, {2, 3, 4, 5})
+            run.assert_called_once_with([*target.argv, "bench", "runtime"], {2, 3, 4, 5}, timeout=60)
+            self.assertEqual(details["available_processors"], 4)
+            self.assertEqual(details["max_heap_bytes"], 1024)
+            self.assertEqual(details["sha256"], sha256(jar))
+            self.assertEqual(details["launcher_sha256"], sha256(java))
+            self.assertIsNone(details["build"])
+
+    def test_report_distinguishes_boundaries_and_displays_missing_build_facts(self):
+        report = render.render(document([], provenance={
+            "targets": {"Laret native": {"sha256": "abc", "available_processors": 4}},
+            "source_at_measurement": {"dirty": False},
+        }))
+        self.assertIn("abc | unknown | unknown", report)
+        self.assertIn("| Measurement checkout dirty | False |", report)
+        self.assertIn("not the measured JVM's JIT", report)
+        self.assertIn("`wait4` `ru_maxrss`", report)
+        self.assertIn("not evidence of statistical equivalence", report)
+        self.assertNotIn("VmHWM", report)
+
+
+class FanoutDiagnosticsTest(unittest.TestCase):
+    def test_schedule_includes_bounded_and_unbounded_workloads(self):
+        self.assertEqual(list(harness.fanout_cases([1000], [1, 4, 4, 1000], True)),
+                         [(1000, jobs, diagnostics) for jobs in (0, 1, 4) for diagnostics in (False, True)])
+        self.assertEqual(list(harness.fanout_cases([1], [4], False)), [(1, 0, False)])
+
+    def test_diagnostics_keep_dispatch_distinct_from_wall_time(self):
+        target = harness.Target("fixture", ["fixture"])
+        stdout = "fanout tasks=100 jobs=4 completed=100 sum=5050 dispatch_ns=2000000 peak_active=3 exactly_once=true"
+        with patch.object(harness, "run_once", return_value=(0, stdout, "", 12.0, 2048)) as run:
+            row = harness.scenario_fanout(target, {0, 1}, 100, 4, True)
+        run.assert_called_once_with(["fixture", "bench", "fanout", "--tasks", "100", "--jobs", "4", "--diagnostics"],
+                                    {0, 1})
+        combined = harness.combine([row])
+        self.assertTrue(combined.passed)
+        self.assertEqual(combined.wall_clock_ms, 12.0)
+        self.assertEqual(combined.dispatch_region_ms, 2.0)
+        self.assertEqual(combined.metric_ranges["peak_active_tasks"]["max"], 3)
+        self.assertIn("dispatch setup", combined.samples[0]["dispatch_measurement_boundary"])
+
+    def test_diagnostics_reject_bad_execution_even_when_sum_matches(self):
+        target = harness.Target("fixture", ["fixture"])
+        prefix = "fanout tasks=100 jobs=4 completed=100 sum=5050"
+        for extra in ("", " dispatch_ns=10 peak_active=5 exactly_once=true",
+                      " dispatch_ns=10 peak_active=4 exactly_once=false",
+                      " dispatch_ns=-2 peak_active=4 exactly_once=true",
+                      " dispatch_ns=invalid peak_active=4 exactly_once=true"):
+            with self.subTest(extra=extra), patch.object(harness, "run_once",
+                                                        return_value=(0, prefix + extra, "", 2.0, 2048)):
+                self.assertFalse(harness.sample_record(harness.scenario_fanout(target, {0}, 100, 4, True))["valid"])
+
+    def test_renderer_keeps_instrumented_and_bounded_rows_out_of_headline_ratios(self):
+        rows = [
+            measurement("Laret native", "A-fanout", parameters={"tasks": 1000}, wall_clock_ms=5, peak_rss_kb=2048),
+            measurement("Laret native", "A-fanout", parameters={"tasks": 1000, "dispatch_diagnostics": True},
+                        wall_clock_ms=60, peak_rss_kb=9096, dispatch_region_ms=20, peak_active_tasks=10,
+                        checks={"exactly_once": True, "concurrency_limit": True}),
+            measurement("Laret native", "A-fanout", parameters={"tasks": 1000, "jobs": 4},
+                        wall_clock_ms=15, peak_rss_kb=8192),
+        ]
+        report = render.render(document(rows))
+        self.assertIn("### N = 1,000 (diagnostic)", report)
+        self.assertIn("### N = 1,000, jobs = 4", report)
+        self.assertIn("20.000 ms | 10 | pass | pass", report)
+        metrics = {name: value("Laret native") for name, _, value in render.target_metrics(rows)}
+        self.assertEqual(metrics["A fan-out N=1,000 wall"], 5)
+        self.assertEqual(metrics["A peak RSS"], 2)
+
+
+@unittest.skipUnless(sys.platform == "linux", "the wait4 subreaper requires Linux")
+class ProcessTreeTest(unittest.TestCase):
+    def setUp(self):
+        self.cpus = os.sched_getaffinity(0)
+        harness.helper()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.pidfile = self.root / "descendant"
+        self.marker = self.root / "marker"
+
+    def fixture(self, tail):
+        return [
+            sys.executable, "-c",
+            "import os, pathlib, signal, subprocess, sys, time\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'],"
+            " start_new_session=True)\n"
+            f"pathlib.Path({str(self.pidfile)!r}).write_text(str(child.pid))\n"
+            + tail,
+        ]
+
+    def assertReaped(self):
+        pid = int(self.pidfile.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_completion_timeout_reaps_detached_descendants(self):
+        argv = self.fixture("time.sleep(20)\n")
+        code, _, diagnostic, _, rss = harness.run_once(argv, self.cpus, timeout=1)
+        self.assertEqual(code, 124)
+        self.assertIn("timed out", diagnostic)
+        self.assertIsNone(rss)
+        self.assertReaped()
+
+    def test_silent_and_partial_readiness_reap_detached_descendants(self):
+        for prefix in ("", "print('cancel workers=1', end='', flush=True)\n"):
+            with self.subTest(prefix=prefix), patch.object(harness, "READY_TIMEOUT_SECONDS", 1):
+                self.pidfile.unlink(missing_ok=True)
+                target = harness.Target("fixture", self.fixture(prefix + "time.sleep(20)\n"))
+                report = harness.scenario_cancel(target, self.cpus, 1, signal.SIGTERM, self.marker)
+                self.assertFalse(report.passed)
+                self.assertIn("never reported valid readiness", report.error)
+                self.assertReaped()
+
+    def test_shutdown_timeout_reaps_detached_descendants(self):
+        argv = self.fixture(
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "print(f'cancel workers=1 pid={os.getpid()} ready=true', flush=True)\n"
+            "time.sleep(20)\n",
+        )
+        with patch.object(harness, "SHUTDOWN_GRACE_SECONDS", 1):
+            report = harness.scenario_cancel(harness.Target("fixture", argv), self.cpus, 1, signal.SIGTERM, self.marker)
+        self.assertFalse(report.passed)
+        self.assertIn("timed out", report.error)
+        self.assertReaped()
+
+    def test_target_exec_failure_is_not_a_successful_measurement(self):
+        code, _, diagnostic, _, _ = harness.run_once([str(self.root / "missing")], self.cpus)
+        self.assertEqual(code, 127)
+        self.assertIn("execvp", diagnostic)
+
+    def test_expected_signal_status_does_not_hide_a_corrupt_marker(self):
+        argv = self.fixture(
+            f"pathlib.Path({str(self.marker)!r}).write_bytes(b'0\\n\\xff')\n"
+            "print(f'cancel workers=1 pid={os.getpid()} ready=true', flush=True)\n"
+            "time.sleep(20)\n",
+        )
+        report = harness.scenario_cancel(harness.Target("fixture", argv), self.cpus, 1, signal.SIGTERM, self.marker)
+        self.assertTrue(report.checks["exit_code"])
+        self.assertFalse(report.checks["all_cleanups_ran"])
+        self.assertFalse(report.passed)
+        self.assertReaped()
 
 
 if __name__ == "__main__":

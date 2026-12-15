@@ -14,6 +14,7 @@ import java.io.InputStreamReader
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -57,7 +58,13 @@ object BenchCommands {
                 val vm = System.getProperty("java.vm.name").orEmpty().replace(' ', '_')
                 val vendorVersion = System.getProperty("java.vendor.version").orEmpty().replace(' ', '_')
                 val version = System.getProperty("java.version").orEmpty()
-                println("runtime vm=$vm vendor_version=$vendorVersion java=$version")
+                val runtime = Runtime.getRuntime()
+                val corePoolOverride = System.getProperty("kotlinx.coroutines.scheduler.core.pool.size", "unset")
+                println(
+                    "runtime vm=$vm vendor_version=$vendorVersion java=$version " +
+                        "processors=${runtime.availableProcessors()} max_heap_bytes=${runtime.maxMemory()} " +
+                        "coroutine_core_pool_override=$corePoolOverride",
+                )
             }
         }
     }
@@ -68,16 +75,26 @@ object BenchCommands {
             hidden()
             option("t", "tasks", "How many tasks to dispatch", "1000", true)
             option("j", "jobs", "Concurrency limit; 0 dispatches all at once", "0", true)
+            option("d", "diagnostics", "Time dispatch and verify per-task execution", "", false)
 
             action { ctx ->
                 val tasks = ctx.optionInt("tasks").coerceAtLeast(0)
                 val jobs = ctx.optionInt("jobs").coerceAtLeast(0)
 
+                val probe = if (ctx.optionBool("diagnostics")) FanoutProbe(tasks) else null
                 val results = runBlocking {
-                    ParallelDispatcher.executeBlocks(tasks, maxJobs = jobs, block = ::fanoutTask)
+                    if (probe == null) {
+                        ParallelDispatcher.executeBlocks(tasks, maxJobs = jobs, block = ::fanoutTask)
+                    } else {
+                        val started = System.nanoTime()
+                        ParallelDispatcher.executeBlocks(tasks, maxJobs = jobs, block = probe::execute).also {
+                            probe.dispatchNanos = System.nanoTime() - started
+                        }
+                    }
                 }
 
-                println("fanout tasks=$tasks jobs=$jobs completed=${results.size} sum=${results.sum()}")
+                val diagnostics = probe?.summary().orEmpty()
+                println("fanout tasks=$tasks jobs=$jobs completed=${results.size} sum=${results.sum()}$diagnostics")
             }
         }
     }
@@ -85,6 +102,28 @@ object BenchCommands {
     private suspend fun fanoutTask(index: Int): Long {
         yield()
         return index + 1L
+    }
+
+    private class FanoutProbe(private val tasks: Int) {
+        private val visits = AtomicIntegerArray(tasks)
+        private val active = AtomicInteger()
+        private val peak = AtomicInteger()
+        var dispatchNanos = 0L
+
+        suspend fun execute(index: Int): Long {
+            visits.incrementAndGet(index)
+            peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+            return try {
+                fanoutTask(index)
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+
+        fun summary(): String =
+            " dispatch_ns=$dispatchNanos peak_active=${peak.get()} exactly_once=${(0 until tasks).all {
+                visits[it] == 1
+            }}"
     }
 
     /** Scenario B: flood the debouncer and verify it coalesces to a single run. */
