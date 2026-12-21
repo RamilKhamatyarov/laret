@@ -160,3 +160,62 @@ jobs:
             results.json
             benchmarks-table.md
           retention-days: 30
+
+  fanout-experiment:
+    name: Paired fan-out experiment
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up GraalVM 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: 'graalvm-community'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-fanout-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-fanout-gradle-
+
+      - name: Validate experiment on Linux
+        run: |
+          set -euo pipefail
+          bash -n benchmarks/harness/run-fanout-experiment.sh
+          python3 -m unittest discover benchmarks/harness -v
+          ./gradlew test --tests '*BoundedDispatcherTest' --tests '*ParallelDispatcherTest' ktlintCheck --console=plain
+
+      - name: Collect paired fan-out evidence on CPUs 0-3
+        run: bash benchmarks/harness/run-fanout-experiment.sh
+
+      - name: Summarize experiment
+        if: always()
+        run: |
+          evidence=build/fanout-experiment/evidence
+          if [[ -f "$evidence/failure.txt" ]]; then
+            cat "$evidence/failure.txt" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -f "$evidence/summary.md" ]]; then
+            cat "$evidence/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'No paired fan-out verdict was produced; review the job logs.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fanout-experiment-evidence
+          path: build/fanout-experiment/evidence
+          retention-days: 30
+          if-no-files-found: error

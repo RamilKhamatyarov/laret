@@ -6,12 +6,12 @@ Artifact analysis is not implementation completion. Each production candidate mu
 
 - [x] 1.1 Implement complete per-run sample retention and explicit invalidity in the harness; add deterministic tests for missing/nonfinite values, failed samples, mixed statuses and exact summary counts. Document schema compatibility and verify historical schema-2 inputs remain readable with limitation labels.
 - [x] 1.2 Implement minimum sample counts and balanced ordering with bounded additional noisy batches; verify scheduling/count tests cover five ordinary samples, ten cancellation/memory samples, discarded warm-ups, complete target rotations and smoke-only quick runs. Document actual counts and stopping rules.
-- [ ] 1.3 Replace blocking readiness admission with deadline-aware reading and implement process-tree termination/reaping for every timeout; test silent targets, partial lines, helper failures and descendants using controlled fixtures. Verify malformed cleanup markers cannot pass.
+- [x] 1.3 Replace blocking readiness admission with deadline-aware reading and implement process-tree termination/reaping for every timeout; test silent targets, partial lines, helper failures and descendants using controlled fixtures. Verify malformed cleanup markers cannot pass.
 - [x] 1.4 Implement binary/source/build/runtime provenance and honest report labels for whole-process amortization, warm-up, wait4 RSS and display tolerances; add renderer/provenance tests and update measurement documentation without overwriting existing uncommitted work.
 
 Verification for 1.4: the harness tests verify that stale build records are not accepted, the jar and Java launcher hashes are distinct, and unknown fields and measurement boundaries render explicitly. The Gradle flag-report task, targeted benchmark JVM test, and ktlint pass. The November and December raw artifacts still render without changing their measurements.
 
-Task 1.3 has Windows-portable failure tests and five Linux-only process-tree fixtures. Confirm the latter with `python3 -m unittest discover benchmarks/harness -v` on Linux before checking off the task; the existing Linux benchmark PR job runs that command.
+Verification for 1.3: the [Linux concurrency benchmark job](https://github.com/RamilKhamatyarov/laret/actions/runs/49568484066/job/152639745041) on `4e4c2b9` passed the harness unit tests, including the Linux process-tree fixtures, and the five-target reduced-scale correctness check.
 
 ## 2. Fan-out optimization
 
@@ -21,6 +21,8 @@ Task 1.3 has Windows-portable failure tests and five Linux-only process-tree fix
 - [ ] 2.4 Implement an unbounded dispatch candidate targeting the dominant avoidable cost identified in 2.2, without replacing per-unit coroutines or removing yield. Verify full dispatcher correctness and independent interleaved batches; record retained improvement or rejected experiment, never a speculative speedup.
 
 Verification for 2.1: Python tests check that invalid diagnostics fail and that renderer headlines exclude instrumented and bounded cases. Laret JVM, Cobra, and picocli ran correctness-only smoke cases with jobs 0, 1, and 4, with and without diagnostics. The clap source passes a locked Linux-target cargo check. The Linux PR job checks all five targets; paired timings and profiles are still required by 2.2.
+
+Work in progress for 2.2 and 2.3: the [Linux experiment protocol](../../../benchmarks/harness/fanout-experiment.md) defines the primary and protected metrics, the A/A noise rule, paired trials, and separate profiling. The [bounded result-storage patch](experiments/bounded-result-storage.patch) passed the focused JVM tests while applied temporarily. It is not applied in production. Complete 2.2 with actual Linux baseline data and profiles before evaluating the candidate; do not check off 2.3 or retain the change until paired evidence supports it.
 
 ## 3. Cancellation optimization
 

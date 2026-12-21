@@ -189,6 +189,9 @@ graalvmNative {
             mainClass.set("io.github.laretframework.bench.BenchMainKt")
             classpath.from(bench.runtimeClasspath)
             buildArgs.addAll(commonArgs)
+            if (providers.gradleProperty("benchJfr").orNull == "true") {
+                buildArgs.add("--enable-monitoring=jfr")
+            }
         }
     }
 }
