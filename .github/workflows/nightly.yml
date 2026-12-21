@@ -12,6 +12,9 @@
 name: Nightly Native Build
 
 on:
+  push:
+    branches:
+      - run/fanout-experiment-20261221
   schedule:
     # 03:17 UTC daily; off the hour to avoid the scheduling stampede.
     - cron: '17 3 * * *'
