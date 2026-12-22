@@ -30,9 +30,9 @@ dependencies {
     implementation(kotlin("stdlib"))
 
     implementation("org.jline:jline:4.7.1")
-    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.23.0")
-    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-toml:2.23.0")
-    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.23.0")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.23.1")
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-toml:2.23.1")
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.23.1")
     implementation("com.github.ajalt.mordant:mordant:3.1.1")
     implementation("com.github.ajalt.mordant:mordant-coroutines:3.1.1")
     implementation("com.github.ajalt.mordant:mordant-markdown:3.1.1")
