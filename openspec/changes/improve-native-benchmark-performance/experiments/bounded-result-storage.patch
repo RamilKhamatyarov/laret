@@ -1,0 +1,12 @@
+diff --git a/src/main/kotlin/io/github/laretframework/core/ParallelDispatcher.kt b/src/main/kotlin/io/github/laretframework/core/ParallelDispatcher.kt
+index dd94ff9..a15fe24 100644
+--- a/src/main/kotlin/io/github/laretframework/core/ParallelDispatcher.kt
++++ b/src/main/kotlin/io/github/laretframework/core/ParallelDispatcher.kt
+@@ -111 +111 @@ object ParallelDispatcher {
+-        val results = MutableList<T?>(size) { null }
++        val results = arrayOfNulls<Any>(size)
+@@ -126 +126,3 @@ object ParallelDispatcher {
+-        return results.map { checkNotNull(it) { "Task result was not produced" } }
++        results.forEach { checkNotNull(it) { "Task result was not produced" } }
++        @Suppress("UNCHECKED_CAST")
++        return results.asList() as List<T>
