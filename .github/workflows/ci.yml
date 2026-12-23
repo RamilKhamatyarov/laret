@@ -102,17 +102,13 @@ jobs:
           path: build/native/nativeCompile/laret
           retention-days: 1
 
-  # JVM build + smoke on macOS and Windows. Kept separate from `build` so the
-  # 26 integration jobs that consume the Linux native artifact are not blocked
-  # behind slower runners. Native image on these two platforms is covered by
-  # release.yml (tags) and nightly.yml (schedule).
   cross-platform:
     name: Cross-platform JVM (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-latest, windows-latest ]
+        os: [ macos-15-intel, windows-latest ]
     defaults:
       run:
         shell: bash
@@ -233,8 +229,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # Java 25 to match the project's jvmToolchain(25): the application is
-      # compiled to Java 25 bytecode and must run on a 25 runtime.
       - name: Set up Java 25
         uses: actions/setup-java@v6
         with:
@@ -245,15 +239,12 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # Use the JVM distribution rather than nativeCompile: it builds in seconds
-      # and keeps the PR feedback loop fast.
       - name: Install the application distribution
         run: ./gradlew installDist
 
       - name: Verify authoring commands on a temporary copy
         run: python docs/website/check_authoring.py build/install/laret/bin/laret
 
-      # Advisory until the reviewed bilingual command sources land in phase 4.
       - name: Check documentation sources (advisory)
         continue-on-error: true
         run: build/install/laret/bin/laret doc check
