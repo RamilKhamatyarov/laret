@@ -36,8 +36,8 @@ BUILDS = [
 ]
 
 
-def ms(value: Optional[float]) -> str:
-    return f"{value:.1f} ms" if value is not None else NOT_MEASURED
+def ms(value: Optional[float], precision: int = 1) -> str:
+    return f"{value:.{precision}f} ms" if value is not None else NOT_MEASURED
 
 
 def us(value: Optional[float]) -> str:
@@ -122,6 +122,8 @@ def fanout_case(measurement: dict) -> tuple:
 
 
 def headline_case(measurement: dict) -> bool:
+    if measurement["parameters"].get("cancellation_diagnostics"):
+        return False
     return measurement["scenario"] != "A-fanout" or fanout_case(measurement)[1:] == (0, False)
 
 
@@ -495,12 +497,13 @@ def render(document: dict) -> str:
         "cleanup hook in reverse registration order, and exit with `128 + signal`."
     )
     add("")
+    headline = [m for m in measurements if headline_case(m)]
     for scenario, signal_name in (("D-cancel-SIGTERM", "SIGTERM"), ("D-cancel-SIGINT", "SIGINT")):
         add(f"### {signal_name}")
         add("")
         rows = []
         for target in targets:
-            m = find(measurements, target, scenario)
+            m = find(headline, target, scenario)
             rows.append([
                 target,
                 latency(m) if m else NOT_MEASURED,
@@ -514,6 +517,29 @@ def render(document: dict) -> str:
              "Anon / file / huge pages at signal"],
             rows,
         ))
+        add("")
+
+    diagnostic_rows = []
+    for m in measurements:
+        params = m["parameters"]
+        if not params.get("cancellation_diagnostics"):
+            continue
+        delta = params.get("diagnostic_latency_delta_fraction")
+        diagnostic_rows.append([
+            m["target"], params["signal"], ms(m.get("observation_to_cancel_ms"), 3), ms(m.get("cancel_to_cleanup_ms"), 3),
+            latency(m), f"{delta:+.1%}" if delta is not None else NOT_MEASURED,
+            "unresolved" if params.get("unresolved_variability") else "smoke" if document.get("quick") else "resolved",
+        ])
+    if diagnostic_rows:
+        add("### Target-side cancellation phases")
+        add("")
+        add("Target intervals use a separate monotonic clock. Cleanup includes marker writing, but not the "
+            "diagnostic output, subsequent flush or process exit. The paired change is the median relative "
+            "difference in helper latency versus uninstrumented runs from the same rounds. "
+            "It is descriptive, not a significance test.")
+        add("")
+        add(table(["Target", "Signal", "Observation to cancel", "Cancel to cleanup", "Diagnostic signal to wait4",
+                   "Paired latency change", "Sampling"], diagnostic_rows))
         add("")
 
     add("## Reproducing")

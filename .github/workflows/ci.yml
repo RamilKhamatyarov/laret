@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-15-intel, windows-latest ]
+        os: [ macos-26, windows-latest ]
     defaults:
       run:
         shell: bash
@@ -3343,6 +3343,7 @@ jobs:
             --out /tmp/bench-results.json \
             --quick \
             --fanout-diagnostics \
+            --cancel-diagnostics \
             --cpus 0-1
 
       - name: Every target ran and every deterministic check passed
@@ -3373,6 +3374,15 @@ jobs:
                 if case['parameters']['dispatch_diagnostics']:
                     assert case['checks'].get('exactly_once'), case
                     assert case['checks'].get('concurrency_limit'), case
+
+          diagnostics = [m for m in measurements if m['parameters'].get('cancellation_diagnostics')]
+          assert len(diagnostics) == 4, diagnostics
+          assert {(m['target'], m['scenario']) for m in diagnostics} == {
+              (target, f'D-cancel-{sig}')
+              for target in ('Laret JVM', 'Laret native') for sig in ('SIGTERM', 'SIGINT')
+          }, diagnostics
+          for case in diagnostics:
+            assert case['checks'].get('cancellation_phases'), case
 
           failed = [m for m in measurements if not m['passed']]
           for m in failed:

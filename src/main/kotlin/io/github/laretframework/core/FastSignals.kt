@@ -5,6 +5,11 @@ import sun.misc.SignalHandler
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal class SignalPhaseProbe(
+    val nanoTime: () -> Long = System::nanoTime,
+    val report: (signal: Int, observationToCancelNs: Long, cancelToCleanupNs: Long) -> Unit,
+)
+
 /**
  * Handles `SIGTERM` and `SIGINT` without the JVM exit sequence: the first
  * signal runs [scope]'s cleanups and halts with `128 + signal`, a second one
@@ -43,10 +48,28 @@ internal class FastSignals(
             return
         }
         try {
-            scope.shutdown(code)
+            shutdown(number, code)
             stop(code)
         } finally {
             finished.countDown()
+        }
+    }
+
+    private fun shutdown(number: Int, code: Int) {
+        val probe = scope.signalPhaseProbe
+        if (probe == null) {
+            scope.shutdown(code)
+            return
+        }
+        val observedAt = probe.nanoTime()
+        var cancellationAt = observedAt
+        if (scope.shutdown(code) { cancellationAt = probe.nanoTime() }) {
+            val cleanupAt = probe.nanoTime()
+            try {
+                probe.report(number, cancellationAt - observedAt, cleanupAt - cancellationAt)
+            } catch (error: RuntimeException) {
+                System.err.println("Cancellation phase reporting failed: ${error.message}")
+            }
         }
     }
 

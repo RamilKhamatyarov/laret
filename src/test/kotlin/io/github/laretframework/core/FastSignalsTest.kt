@@ -56,6 +56,39 @@ class FastSignalsTest {
     }
 
     @Test
+    fun reportsOnlyTheWinningSignalsPhasesOnTheTargetClock() {
+        val scope = CancellationScope()
+        val readings = ArrayDeque(listOf(-5L, 2L, 19L))
+        val reports = mutableListOf<Triple<Int, Long, Long>>()
+        scope.signalPhaseProbe = SignalPhaseProbe(nanoTime = { readings.removeFirst() }) { signal, cancel, cleanup ->
+            assertThat(order).containsExactly("cleanup")
+            reports += Triple(signal, cancel, cleanup)
+        }
+        scope.onShutdown { order += "cleanup" }
+        val signals = FastSignals(scope) { halts += it }
+
+        signals.onSignal(15)
+        signals.onSignal(2)
+
+        assertThat(reports).containsExactly(Triple(15, 7L, 17L))
+        assertThat(readings).isEmpty()
+        assertThat(halts).containsExactly(143, 130)
+    }
+
+    @Test
+    fun normalShutdownDoesNotReadTheSignalClock() {
+        val scope = CancellationScope()
+        scope.signalPhaseProbe = SignalPhaseProbe(nanoTime = { error("Unexpected clock read") }) { _, _, _ ->
+            error("Unexpected phase report")
+        }
+        scope.onShutdown { order += "cleanup" }
+
+        scope.shutdown(0)
+
+        assertThat(order).containsExactly("cleanup")
+    }
+
+    @Test
     fun awaitIfSignalledReturnsAtOnceWithoutASignal() {
         FastSignals(CancellationScope()) { halts += it }.awaitIfSignalled()
 

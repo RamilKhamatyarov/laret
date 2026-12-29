@@ -26,11 +26,15 @@ Verification for 2.2: the [hosted paired fan-out run](https://github.com/RamilKh
 
 Candidate 2.3 result: the [bounded result-storage patch](experiments/bounded-result-storage.patch) was applied only in the experiment checkout, built as a distinct candidate for both runtimes, and measured A/B against the saved baseline before restoration. Its verdict is `inconclusive`: 38 of 48 case/mode/trial entries retained unresolved variability at the sampling cap. Primary native wall-time changes at 10,000 tasks and four jobs were -6.16% and -5.29% against a 23.68% A/A noise band; no protected metric worsened beyond its band in both trials. The candidate remains unapplied in production, 2.3 remains open, and no speedup is claimed.
 
+The [manual nightly rerun](https://github.com/RamilKhamatyarov/laret/actions/runs/51818672519) also passed the evidence gate and reproduced an inconclusive verdict. Its archive records the artifact hashes and verdict. It does not change the decision to leave 2.3 open.
+
 ## 3. Cancellation optimization
 
 - [ ] 3.1 Implement optional monotonic phase diagnostics for signal observation, cancellation initiation and cleanup completion, and distinguish helper observation from target exit. Verify phase ordering with deterministic tests and quantify diagnostic perturbation separately on Linux.
 - [ ] 3.2 Implement a candidate reducing the dominant attributable framework cancellation cost; test both signals, repeated signals, reverse-order exactly-once hooks, hook failure/disposal and grace-budget behavior. Compare independent matched batches and retain only supported benefit with unchanged defaults; otherwise revert and record the measured limitation.
 - [ ] 3.3 Document cancellation phase boundaries, retained/rejected candidates and runtime floors with evidence; verify no claim treats helper latency as pure cleanup time or hides marker-writing/flush cost.
+
+Partial verification for 3.1: target-clock ordering, diagnostic parsing, matched perturbation aggregation and separation from headline metrics are covered by deterministic tests. The full JVM suite, benchmark JAR build, ktlint and the Windows-compatible harness tests passed. The reduced Linux CI suite checks both signals for JVM and native, and manual Nightly Native Build runs can opt in to matched diagnostics. A full Linux artifact quantifying perturbation is still required; no dominant cost, runtime floor, or speedup has been established.
 
 ## 4. Attributable memory optimization
 

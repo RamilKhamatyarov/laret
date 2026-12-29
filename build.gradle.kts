@@ -78,6 +78,10 @@ val bench: SourceSet = sourceSets.create("bench") {
     runtimeClasspath += sourceSets["main"].output + sourceSets["main"].runtimeClasspath
 }
 
+kotlin.target.compilations.named("bench") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
 // The bench payloads are tested like any other code, so the unit tests see
 // the bench source set; nothing in main depends on it.
 sourceSets.named("test") {

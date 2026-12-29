@@ -392,6 +392,53 @@ class FanoutDiagnosticsTest(unittest.TestCase):
         self.assertEqual(metrics["A peak RSS"], 2)
 
 
+class CancellationDiagnosticsTest(unittest.TestCase):
+    def test_complete_phase_record_is_required(self):
+        record = "cancel_phase signal=15 observed_to_cancel_ns=1200 cancel_to_cleanup_ns=5000000"
+        self.assertEqual(harness.cancellation_phases(f"warning\n{record}\n", 15), (0.0012, 5.0))
+        for invalid in ("", f"{record}\n{record}", record.replace("signal=15", "signal=2"),
+                        record.replace("=1200", "=-1200"), record + " cancel_to_cleanup_ns=1",
+                        record.replace("=5000000", "=NaN")):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(harness.cancellation_phases(invalid, 15))
+
+    def test_matched_overhead_keeps_phases_off_helper_clock(self):
+        def case(latency, **phases):
+            return harness.Measurement(
+                "Laret native", "D-cancel-SIGTERM", {"cancellation_diagnostics": bool(phases)},
+                cancellation_latency_ms=latency, peak_rss_kb=2048, exit_code=143, passed=True, **phases,
+            )
+
+        plain = [case(4), case(5), case(8)]
+        observed = [case(t, observation_to_cancel_ms=0.1, cancel_to_cleanup_ms=3) for t in (5, 6, 8)]
+        self.assertAlmostEqual(harness.cancellation_probe_overhead(plain, observed), 0.2)
+        self.assertIsNone(harness.cancellation_probe_overhead(plain, observed[1:]))
+        combined = harness.combine(observed)
+        self.assertEqual(combined.cancel_to_cleanup_ms, 3)
+        self.assertIn("wait4", combined.samples[0]["measurement_boundary"])
+        self.assertIn("not on the helper clock", combined.samples[0]["phase_measurement_boundary"])
+        observed[0].cancel_to_cleanup_ms = None
+        self.assertFalse(harness.sample_record(observed[0])["valid"])
+        self.assertIsNone(harness.cancellation_probe_overhead(plain, observed))
+
+    def test_renderer_never_uses_diagnostic_rows_for_headlines(self):
+        plain = measurement("Laret native", "D-cancel-SIGTERM", cancellation_latency_ms=4, peak_rss_kb=2048)
+        diagnostic = measurement(
+            "Laret native", "D-cancel-SIGTERM", cancellation_latency_ms=6, peak_rss_kb=3072,
+            observation_to_cancel_ms=0.012, cancel_to_cleanup_ms=2, parameters={
+                "signal": "SIGTERM", "cancellation_diagnostics": True,
+                "diagnostic_latency_delta_fraction": 0.5, "unresolved_variability": True,
+            },
+        )
+        rows = [diagnostic, plain]
+        report = render.render(document(rows))
+        self.assertIn("Laret native | 4.0 ms", report)
+        self.assertIn("Laret native | SIGTERM | 0.012 ms | 2.000 ms | 6.0 ms | +50.0% | unresolved", report)
+        metrics = {name: value("Laret native") for name, _, value in render.target_metrics(rows)}
+        self.assertEqual(metrics["D SIGTERM latency"], 4)
+        self.assertEqual(metrics["D peak RSS"], 2)
+
+
 @unittest.skipUnless(sys.platform == "linux", "the wait4 subreaper requires Linux")
 class ProcessTreeTest(unittest.TestCase):
     def setUp(self):

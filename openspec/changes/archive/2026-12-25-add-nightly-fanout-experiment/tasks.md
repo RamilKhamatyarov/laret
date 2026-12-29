@@ -86,7 +86,7 @@
   dispatcher JVM tests and `ktlintCheck`, `bash -n` on the new shell driver, and
   `git diff --check`. Verify the new tests run in the ordinary test discovery
   and the existing benchmark job's commands are byte-for-byte unchanged.
-- [ ] 5.2 Dispatch the nightly workflow manually and verify the uploaded
+- [x] 5.2 Dispatch the nightly workflow manually and verify the uploaded
   `fanout-experiment-evidence` artifact contains `aa.json`, `ab.json`,
   `verdict.json`, `report.md`, baseline and candidate provenance, applied patch
   and digest, command logs, and all 12 JFR recordings with summaries. Verify
@@ -96,8 +96,8 @@
   `improve-native-benchmark-performance` accordingly: check 2.2 once its
   baseline and profile evidence exists; check 2.3 for a retained candidate
   after applying the patch in production and passing its tests, or for a
-  rejected candidate with the rejection recorded. Verify an inconclusive
-  verdict leaves both OpenSpec tasks unchecked and no speedup is claimed; leave
+  rejected candidate with the rejection recorded. An inconclusive candidate
+  verdict leaves 2.3 unchecked and supports no speedup claim; leave
   2.4 for its own candidate against the new baseline.
 
 ## Workflow follow-up
@@ -124,9 +124,17 @@
   23.68% A/A noise band; no protected metric worsened beyond its band. The
   candidate stays out of production and no speedup is claimed. Baseline and
   profile evidence closes 2.2; 2.3 and 2.4 remain open.
-- Still open: manual `workflow_dispatch` was not performed because this host
-  has no GitHub login. Use **Actions > Nightly Native Build > Run workflow**
-  on `feature/add-nightly-fanout-experiment` to verify that trigger path and
-  close 5.2. The temporary push-trigger branch can then be deleted.
+- Manual `workflow_dispatch` [run 51818672519](https://github.com/RamilKhamatyarov/laret/actions/runs/51818672519)
+  on `606779e` passed both Linux benchmark jobs. The separate macOS Intel
+  native build failed. Both local artifact digests match GitHub:
+  `fanout-experiment-evidence-3.zip` is SHA-256
+  `902ea92a3bcdd75113d5d1f70b86e1ff3a432e70397e2222bc31fa7f3a5d3d51`;
+  `concurrency-benchmarks-4.zip` is
+  `9c70036e82d0a8c95bd5ed1580b2627ab8bbbd1abc66ee140f12f6816f5a0f9a`.
+  The first contains all 85 files and 12 JFR recordings; the second contains
+  only `results.json` and `benchmarks-table.md`. Recomputed verdict and
+  reports match. The verdict is inconclusive: 47 of 48 entries retained
+  unresolved variability; the primary changes were -2.05% and -2.51% against
+  a 20.30% A/A noise band. No production candidate is retained.
 - Archive this change after the workflow-dispatch run and its evidence meet
   the capability contract.
