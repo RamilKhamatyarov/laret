@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      cancellation_diagnostics:
+        description: Include paired cancellation phase diagnostics
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-15-intel, windows-latest ]
+        os: [ macos-26, windows-latest ]
     defaults:
       run:
         shell: bash
@@ -128,9 +133,15 @@ jobs:
         run: ./benchmarks/harness/build.sh
 
       - name: Run the full suite
+        env:
+          CANCELLATION_DIAGNOSTICS: ${{ inputs.cancellation_diagnostics }}
         run: |
           set -euo pipefail
-          python3 benchmarks/harness/harness.py --out results.json --cpus 0-3 --fanout-diagnostics
+          extra=()
+          if [[ "$CANCELLATION_DIAGNOSTICS" == true ]]; then
+            extra+=(--cancel-diagnostics)
+          fi
+          python3 benchmarks/harness/harness.py --out results.json --cpus 0-3 --fanout-diagnostics "${extra[@]}"
 
       - name: Render the comparison table
         if: always()

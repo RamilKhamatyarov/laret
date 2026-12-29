@@ -35,6 +35,9 @@ class CancellationScope(
     private val cleanups = mutableListOf<Registration>()
     private val shuttingDown = AtomicBoolean(false)
 
+    @Volatile
+    internal var signalPhaseProbe: SignalPhaseProbe? = null
+
     /** Handle to a registered cleanup, allowing it to be removed before shutdown. */
     class Handle internal constructor(private val disposer: () -> Unit) {
         fun dispose() = disposer()
@@ -68,8 +71,13 @@ class CancellationScope(
      * @param exitCode passed to [onForceHalt] if the grace budget is exceeded.
      */
     fun shutdown(exitCode: Int) {
-        if (!shuttingDown.compareAndSet(false, true)) return
+        shutdown(exitCode, null)
+    }
 
+    internal fun shutdown(exitCode: Int, beforeCancellation: (() -> Unit)?): Boolean {
+        if (!shuttingDown.compareAndSet(false, true)) return false
+
+        beforeCancellation?.invoke()
         job.cancel(CancellationException("CancellationScope shutting down"))
 
         val pending = synchronized(lock) {
@@ -77,7 +85,7 @@ class CancellationScope(
             cleanups.clear()
             snapshot
         }
-        if (pending.isEmpty()) return
+        if (pending.isEmpty()) return true
 
         val finished = AtomicBoolean(false)
         val watchdog = thread(isDaemon = true, name = "laret-shutdown-watchdog") {
@@ -97,6 +105,7 @@ class CancellationScope(
             finished.set(true)
             watchdog.interrupt()
         }
+        return true
     }
 
     private fun runCleanups(pending: List<Registration>) = runBlocking {

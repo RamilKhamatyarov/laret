@@ -29,8 +29,10 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -84,6 +86,8 @@ class Measurement:
     dispatch_region_ms: Optional[float] = None
     peak_active_tasks: Optional[int] = None
     cancellation_latency_ms: Optional[float] = None
+    observation_to_cancel_ms: Optional[float] = None
+    cancel_to_cleanup_ms: Optional[float] = None
 
     cancellation_latency_samples_ms: list = field(default_factory=list)
     settle_ms: Optional[float] = None
@@ -389,7 +393,22 @@ def scenario_pipeline(target: Target, cpus: set[int], lines: int, pattern: str) 
     )
 
 
-def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Signals, marker: Path) -> Measurement:
+def cancellation_phases(stderr: str, signal_number: int) -> Optional[tuple[float, float]]:
+    lines = [line for line in stderr.splitlines() if line.startswith("cancel_phase ")]
+    if len(lines) != 1:
+        return None
+    match = re.fullmatch(
+        rf"cancel_phase signal={signal_number} observed_to_cancel_ns=([0-9]{{1,19}}) cancel_to_cleanup_ns=([0-9]{{1,19}})",
+        lines[0],
+    )
+    if match is None:
+        return None
+    observed_ns, cleanup_ns = map(int, match.groups())
+    return observed_ns / 1_000_000, cleanup_ns / 1_000_000
+
+
+def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Signals, marker: Path,
+                    diagnostics: bool = False) -> Measurement:
     """Measure signal send through the helper's observation of target reaping."""
     expected_code = 128 + int(sig)
     params = {"workers": workers, "signal": sig.name, "expected_exit_code": expected_code}
@@ -398,6 +417,9 @@ def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Si
         *target.argv, "bench", "cancel",
         "--workers", str(workers), "--marker", str(marker), "--seconds", "30",
     ]
+    if diagnostics:
+        params["cancellation_diagnostics"] = True
+        argv.append("--diagnostics")
 
     with tempfile.TemporaryDirectory() as scratch, tempfile.TemporaryFile("w+") as err:
         result_file = Path(scratch) / "result"
@@ -452,12 +474,20 @@ def scenario_cancel(target: Target, cpus: set[int], workers: int, sig: signal.Si
         "reverse_registration_order": order == list(range(workers - 1, -1, -1)),
         "within_grace_period": 0 <= latency_ms <= SHUTDOWN_GRACE_SECONDS * 1000,
     }
+    observed_to_cancel = cancel_to_cleanup = None
+    if diagnostics:
+        phases = cancellation_phases(stderr, int(sig))
+        checks["cancellation_phases"] = phases is not None
+        if phases is not None:
+            observed_to_cancel, cancel_to_cleanup = phases
     passed = all(checks.values())
     return Measurement(
         target=target.name,
         scenario=f"D-cancel-{sig.name}",
         parameters={**params, "expected_exit_code": expected_code},
         cancellation_latency_ms=latency_ms,
+        observation_to_cancel_ms=observed_to_cancel,
+        cancel_to_cleanup_ms=cancel_to_cleanup,
         rss_anon_kb=memory.get("RssAnon"),
         rss_file_kb=memory.get("RssFile"),
         anon_huge_pages_kb=memory.get("AnonHugePages"),
@@ -506,6 +536,7 @@ METRICS = (
     "wall_clock_ms", "overhead_us_per_unit", "peak_rss_kb",
     "cancellation_latency_ms", "settle_ms", "rss_anon_kb", "rss_file_kb",
     "anon_huge_pages_kb", "dispatch_region_ms", "peak_active_tasks",
+    "observation_to_cancel_ms", "cancel_to_cleanup_ms",
 )
 
 
@@ -517,6 +548,9 @@ def sample_record(run: Measurement) -> dict:
     if run.scenario.startswith("D-cancel-"):
         required.add("cancellation_latency_ms")
         boundary = "signal-send to helper wait4 observation of target exit (CLOCK_MONOTONIC)"
+        if run.parameters.get("cancellation_diagnostics"):
+            required.update(("observation_to_cancel_ms", "cancel_to_cleanup_ms"))
+            record["phase_measurement_boundary"] = "elapsed target nanoTime intervals; not on the helper clock"
     else:
         required.add("wall_clock_ms")
         boundary = "helper monotonic fork through target wait4 completion"
@@ -556,8 +590,6 @@ def combine(runs: list[Measurement]) -> Measurement:
     Timings and memory are the median, which one slow run cannot drag around
     the way it drags a mean. A check passes only if it passed on every run.
     """
-    import statistics
-
     if not runs:
         raise ValueError("cannot combine an empty sample set")
     first = runs[0]
@@ -587,6 +619,8 @@ def combine(runs: list[Measurement]) -> Measurement:
         dispatch_region_ms=median("dispatch_region_ms"),
         peak_active_tasks=median("peak_active_tasks"),
         cancellation_latency_ms=median("cancellation_latency_ms"),
+        observation_to_cancel_ms=median("observation_to_cancel_ms"),
+        cancel_to_cleanup_ms=median("cancel_to_cleanup_ms"),
         cancellation_latency_samples_ms=[
             r["cancellation_latency_ms"] for r in valid if r["cancellation_latency_ms"] is not None
         ],
@@ -730,6 +764,18 @@ def collect_samples(targets: list[Target], run: Callable[[Target], Measurement],
     return samples, True
 
 
+def cancellation_probe_overhead(plain: list[Measurement], observed: list[Measurement]) -> Optional[float]:
+    if not plain or len(plain) != len(observed):
+        return None
+    pairs = []
+    for before, after in zip(plain, observed):
+        latency = before.cancellation_latency_ms
+        if not latency or not (sample_record(before)["valid"] and sample_record(after)["valid"]):
+            return None
+        pairs.append((after.cancellation_latency_ms - latency) / latency)
+    return statistics.median(pairs)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default="results.json", help="where to write results")
@@ -739,6 +785,8 @@ def main() -> int:
                         help="additional positive concurrency limits, used when smaller than the task count")
     parser.add_argument("--fanout-diagnostics", action="store_true",
                         help="add separate instrumented fan-out samples to check task execution and time dispatch")
+    parser.add_argument("--cancel-diagnostics", action="store_true",
+                        help="interleave instrumented Laret cancellation with ordinary signal-to-wait4 samples")
     parser.add_argument("--events", type=int, default=10000, help="Scenario B event count")
     parser.add_argument("--window", type=int, default=50, help="Scenario B storm window in ms")
     parser.add_argument("--debounce", type=int, default=150, help="Scenario B debounce in ms")
@@ -816,16 +864,27 @@ def main() -> int:
         scenarios.append((label, lambda t, n=tasks, j=jobs, d=diagnostics: scenario_fanout(t, cpus, n, j, d)))
     scenarios.append(("B", lambda t: scenario_storm(t, cpus, args.events, args.window, args.debounce)))
     scenarios.append(("C", lambda t: scenario_pipeline(t, cpus, args.lines, args.pattern)))
+    probes = {f"{t.name}/cancel-diagnostics": t for t in targets
+              if args.cancel_diagnostics and t.name in {"Laret JVM", "Laret native"}}
+    cancel_targets = targets + [Target(name, original.argv) for name, original in probes.items()]
     for sig in (signal.SIGTERM, signal.SIGINT):
-        scenarios.append((f"D-{sig.name}", lambda t, s=sig: scenario_cancel(t, cpus, args.workers, s, marker)))
+        scenarios.append((f"D-{sig.name}", lambda t, s=sig: scenario_cancel(
+            probes.get(t.name, t), cpus, args.workers, s, marker, diagnostics=t.name in probes,
+        )))
 
     for key, run in scenarios:
         print(f"== scenario {key}", file=sys.stderr)
         repeats = args.repeat_cancel if key.startswith("D-") else args.repeat
-        samples, unresolved_noise = collect_samples(targets, run, repeats, args.quick, args.max_sample_batches)
-        for target in targets:
+        subjects = cancel_targets if key.startswith("D-") else targets
+        samples, unresolved_noise = collect_samples(subjects, run, repeats, args.quick, args.max_sample_batches)
+        for target in subjects:
             combined = combine(samples[target.name])
             combined.parameters["unresolved_variability"] = unresolved_noise
+            if target.name in probes:
+                plain = samples[probes[target.name].name]
+                combined.parameters["diagnostic_latency_delta_fraction"] = cancellation_probe_overhead(
+                    plain, samples[target.name],
+                )
             measurements.append(combined)
 
     marker.unlink(missing_ok=True)

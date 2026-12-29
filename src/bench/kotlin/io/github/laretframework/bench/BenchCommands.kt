@@ -2,6 +2,7 @@ package io.github.laretframework.bench
 
 import io.github.laretframework.core.CommandPipeline
 import io.github.laretframework.core.ParallelDispatcher
+import io.github.laretframework.core.SignalPhaseProbe
 import io.github.laretframework.dsl.GroupBuilder
 import io.github.laretframework.watch.GlobMatcher
 import io.github.laretframework.watch.LiveWatchSession
@@ -246,11 +247,19 @@ object BenchCommands {
             option("w", "workers", "How many background workers to spawn", "500", true)
             option("m", "marker", "File recording cleanup order, one index per line", "", true)
             option("s", "seconds", "Give up after this long if no signal arrives", "30", true)
+            option("d", "diagnostics", "Report target-side cancellation phase durations", "", false)
 
             action { ctx ->
                 val workers = ctx.optionInt("workers").coerceAtLeast(0)
                 val marker = ctx.option("marker")
                 val timeoutSeconds = ctx.optionInt("seconds").coerceAtLeast(1)
+                if (ctx.optionBool("diagnostics")) {
+                    ctx.scope.signalPhaseProbe = SignalPhaseProbe { signal, toCancel, toCleanup ->
+                        System.err.println(
+                            "cancel_phase signal=$signal observed_to_cancel_ns=$toCancel cancel_to_cleanup_ns=$toCleanup",
+                        )
+                    }
+                }
 
                 val ticks = AtomicLong(0)
                 val cleanupOrder = java.util.Collections.synchronizedList(mutableListOf<Int>())
